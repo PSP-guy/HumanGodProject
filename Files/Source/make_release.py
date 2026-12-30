@@ -50,8 +50,11 @@ README = r"""地平线行者 启动器
 5. 若旧补丁没有安装记录且被拒绝，请用原启动器的“移除补丁，还原游戏”核对并移除原补丁。
    来源不明或无法确认时保留原文件，不要强删。
 
-加 Mod
-打开“Mod”页，点“导入 Mod”，选择压缩包。旧版本保留在 Files\Runtime\mods_replaced。
+加 Mod 与换装
+打开“Mod”页，点“导入 Mod”选择 .zip / .7z / .rar 压缩包，或点“导入文件夹”选择已解压的目录。
+需要 GameBanana 角色外观换装时，点“导入 HWMI”查看下载链接并导入工具包。
+所有 Mod 与 HWMI 文件只保存在启动器自己的 Files\Runtime 目录里，不改动 Steam 游戏文件夹。
+覆盖更新时的旧版本会保留在 Files\Runtime\mods_replaced（或 hwmi_mods_replaced）。
 """
 
 

@@ -1099,23 +1099,23 @@ mod tests {
     fn shard_icon_name_follows_hero_file_word_and_content_counts_it_as_own() {
         let manifest = Manifest::read(
             r#"{"format":1,"name":"a","heroes":[
-                {"id":9916,"like":16,"costume":60100,"file":"MyHero","name":"示例先锋"},
+                {"id":9916,"like":16,"costume":60100,"file":"Asagi","name":"井河阿莎姬"},
                 {"id":9917,"like":16,"costume":60101,"name":"无文件名"}
             ]}"#,
         )
         .unwrap();
-        assert_eq!(manifest.heroes[0].shard_icon(), "ItemIcon_RaiseMaterial_Hero_MyHeroFutureCrystal");
+        assert_eq!(manifest.heroes[0].shard_icon(), "ItemIcon_RaiseMaterial_Hero_AsagiFutureCrystal");
         assert_eq!(manifest.heroes[1].shard_icon(), "ItemIcon_RaiseMaterial_Hero_Hero9917FutureCrystal");
         let shard_icons = manifest.shard_icons();
-        assert!(shard_icons.contains("ItemIcon_RaiseMaterial_Hero_MyHeroFutureCrystal"));
+        assert!(shard_icons.contains("ItemIcon_RaiseMaterial_Hero_AsagiFutureCrystal"));
         assert!(shard_icons.contains("ItemIcon_RaiseMaterial_Hero_Hero9917FutureCrystal"));
 
         let mut files = Files::default();
-        files.override_pictures.insert("ItemIcon_RaiseMaterial_Hero_MyHeroFutureCrystal".into(), PathBuf::from("x.png"));
+        files.override_pictures.insert("ItemIcon_RaiseMaterial_Hero_AsagiFutureCrystal".into(), PathBuf::from("x.png"));
         files.assets = files.override_pictures.clone();
         let m = Mod {
-            id: "myhero".into(),
-            folder: PathBuf::from("myhero"),
+            id: "asagi".into(),
+            folder: PathBuf::from("asagi"),
             manifest,
             files,
             chats: Vec::new(),
@@ -1138,7 +1138,7 @@ mod tests {
         }
         fs::write(
             root.join("mod.json"),
-            r#"{"format":2,"name":"v2","heroes":[{"id":9916,"like":16,"costume":60100,"file":"MyHero","name":"示例先锋"}],"costumes":[{"id":60102,"like":60100,"name":"女仆"}]}"#,
+            r#"{"format":2,"name":"v2","heroes":[{"id":9916,"like":16,"costume":60100,"file":"Asagi","name":"阿莎姬"}],"costumes":[{"id":60102,"like":60100,"name":"女仆"}]}"#,
         )
         .unwrap();
         fs::write(hero_dir.join("face.png"), b"f").unwrap();
@@ -1146,7 +1146,7 @@ mod tests {
         fs::write(hero_dir.join("full.png"), b"u").unwrap();
         fs::write(hero_dir.join("crystal.png"), b"c").unwrap();
         fs::write(costume_dir.join("face.png"), b"cf").unwrap();
-        fs::write(assets_dir.join("myhero_skill_1.png"), b"s").unwrap();
+        fs::write(assets_dir.join("asagi_skill_1.png"), b"s").unwrap();
         fs::write(overrides_dir.join("UI_BG_Main.png"), b"o").unwrap();
 
         let m = Mod::read(&root).unwrap();
@@ -1171,7 +1171,7 @@ mod tests {
         // Format 1 still accepts legacy pictures/ and template-named hero icons
         fs::write(
             root.join("mod.json"),
-            r#"{"format":1,"name":"v1","heroes":[{"id":9916,"like":16,"costume":60100,"file":"MyHero","name":"示例先锋"}]}"#,
+            r#"{"format":1,"name":"v1","heroes":[{"id":9916,"like":16,"costume":60100,"file":"Asagi","name":"阿莎姬"}]}"#,
         )
         .unwrap();
         fs::write(hero_dir.join("UI_Icon_Hero_Pantheri_N01.png"), b"legacy").unwrap();

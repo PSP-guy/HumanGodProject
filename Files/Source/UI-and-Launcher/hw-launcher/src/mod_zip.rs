@@ -2,14 +2,14 @@
 //! changes nothing.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{self, BufReader, Read};
+use std::fs;
+#[cfg(test)]
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use hw_mods::{Library, Mod};
 use windows::Win32::Globalization::{MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
-use zip::ZipArchive;
 
 const MARK: &str = "mod.json";
 /// The largest mod so far has 100 MB. Anything beyond this is a mistake, or made to fill the disk.
@@ -140,80 +140,72 @@ fn component(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every mod of the zip in a folder of its own, complete and readable.
+/// Every mod in the archive or folder in a folder of its own, complete and readable.
 fn unpack(from: &Path, work: &Path) -> Result<Vec<Unpacked>> {
-    let file = File::open(from).with_context(|| format!("无法打开 {}", from.display()))?;
-    let mut zip = ZipArchive::new(BufReader::new(file)).context("这个文件不是 zip 压缩包，或者已经损坏")?;
-    let mut files = Vec::new();
-    let mut declared = 0u64;
-    for at in 0..zip.len() {
-        let entry = zip.by_index_raw(at).context("压缩包已经损坏")?;
-        ensure!(!entry.encrypted(), "压缩包有密码。请先解压，再压缩成没有密码的 zip");
-        let name = name_of(entry.name_raw());
-        if entry.is_file() && !name.starts_with("__MACOSX/") {
-            declared = declared.checked_add(entry.size()).context("解压后太大了")?;
-            files.push((at, safe(&name).with_context(|| format!("压缩包里的「{name}」路径不对"))?));
-        }
-    }
+    let mut src = crate::archive::Source::open(from)?;
     let is_mark = |path: &Path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(MARK));
-    let mut roots: Vec<PathBuf> =
-        files.iter().filter(|(_, p)| is_mark(p)).map(|(_, p)| p.parent().unwrap_or(Path::new("")).into()).collect();
+    let mut roots: Vec<PathBuf> = src
+        .entries()
+        .iter()
+        .filter(|e| is_mark(&e.path))
+        .map(|e| e.path.parent().unwrap_or(Path::new("")).into())
+        .collect();
     // A copy that somebody keeps inside a mod is not another mod.
     roots.sort();
     roots.dedup_by(|inner, outer| inner.starts_with(outer));
-    ensure!(!roots.is_empty(), "压缩包里没有 {MARK}，它不是 Mod。如果里面还有一个压缩包，请先解压出来");
+    ensure!(!roots.is_empty(), "没有找到 {MARK}，它不是 Mod。如果里面还有一个压缩包，请先解压出来");
 
-    let free = crate::checks::available(work)?;
-    check_size(declared, free)?;
-    let mut left = declared;
-    let mut mods = Vec::new();
+    let mut planned = Vec::with_capacity(roots.len());
     for (at, root) in roots.iter().enumerate() {
-        // Without a folder of its own in the zip it gets the name of the zip.
-        let id = root.file_name().or(from.file_stem()).context("压缩包没有名字")?.to_string_lossy().into_owned();
+        // Without a folder of its own inside the source it gets the source's own name.
+        let id = match root.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => crate::archive::default_id(from).context("压缩包没有名字")?,
+        };
         component(&id)?;
         let folder = work.join(at.to_string()).join(&id);
-        for (at, path) in &files {
-            let Ok(inside) = path.strip_prefix(root) else { continue };
-            let to = folder.join(inside);
-            write(&mut zip, *at, &to, &mut left).with_context(|| format!("「{}」没有解压成功", path.display()))?;
-        }
+        planned.push((root.clone(), id, folder));
+    }
+
+    src.extract_with_hook(
+        |entry_path| {
+            for (root, _, folder) in &planned {
+                if let Ok(inside) = entry_path.strip_prefix(root) {
+                    return Some(folder.join(inside));
+                }
+            }
+            None
+        },
+        MOST_BYTES,
+        work,
+        |expected, entry, out| {
+            #[cfg(test)]
+            if expected > 1 << 20 && tests::partial_write() {
+                io::copy(&mut entry.take(1 << 20), out)?;
+                tests::checkpoint("extract")?;
+                return Err(io::Error::from_raw_os_error(112).into());
+            }
+            #[cfg(not(test))]
+            let _ = (expected, entry, out);
+            Ok(None)
+        },
+    )?;
+
+    let mut mods = Vec::with_capacity(planned.len());
+    for (_, id, folder) in planned {
         let name = Mod::read(&folder).with_context(|| format!("「{id}」不能用"))?.manifest.name;
         mods.push(Unpacked { folder, id, name });
     }
     Ok(mods)
 }
 
+#[cfg(test)]
 fn check_size(declared: u64, free: u64) -> Result<()> {
-    ensure!(declared <= MOST_BYTES, "解压后超过 8 GiB，请分包导入");
-    ensure!(
-        declared <= free.saturating_sub(16 << 20),
-        "磁盘空间不足，解压需要 {} MiB，当前可用 {} MiB。请再预留 16 MiB 后重试",
-        declared.div_ceil(1 << 20),
-        free >> 20
-    );
-    Ok(())
-}
-
-fn write(zip: &mut ZipArchive<BufReader<File>>, at: usize, to: &Path, left: &mut u64) -> Result<()> {
-    fs::create_dir_all(to.parent().context("a file without folder")?)?;
-    let entry = zip.by_index(at).context("不支持这种压缩方式，请用 Windows 自带的“压缩为 ZIP 文件”")?;
-    // What the zip says about the size can be wrong.
-    let expected = entry.size();
-    let mut out = File::create_new(to)?;
-    #[cfg(test)]
-    if expected > 1 << 20 && tests::partial_write() {
-        io::copy(&mut entry.take(1 << 20), &mut out)?;
-        tests::checkpoint("extract")?;
-        return Err(io::Error::from_raw_os_error(112).into());
-    }
-    let written = io::copy(&mut entry.take(expected.min(*left) + 1), &mut out)?;
-    ensure!(written == expected, "解压后的文件大小与压缩包记录不符");
-    *left = left.checked_sub(written).context("解压后太大了")?;
-    Ok(())
+    crate::archive::check_size(declared, MOST_BYTES, free)
 }
 
 /// Older programs write names the way the console of Windows does, and nothing in the zip tells which way it was.
-fn name_of(raw: &[u8]) -> String {
+pub(crate) fn name_of(raw: &[u8]) -> String {
     let name = String::from_utf8(raw.to_vec()).unwrap_or_else(|_| {
         // One letter never needs more than one place for each byte.
         let mut wide = vec![0; raw.len()];
@@ -225,7 +217,7 @@ fn name_of(raw: &[u8]) -> String {
 }
 
 /// Only plain names below the folder, none that Windows understands in another way.
-fn safe(name: &str) -> Result<PathBuf> {
+pub(crate) fn safe(name: &str) -> Result<PathBuf> {
     let path = PathBuf::from(name);
     ensure!(path.components().next().is_some(), "没有名字");
     for part in path.components() {
@@ -244,6 +236,7 @@ fn safe(name: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::io::Write;
 
     use zip::write::SimpleFileOptions;
@@ -493,5 +486,37 @@ mod tests {
     fn names_are_read_in_both_ways() {
         assert_eq!(name_of("剧本\\a.txt".as_bytes()), "剧本/a.txt");
         assert!(!name_of(&[0xbe, 0xe7, 0xb1, 0xbe]).is_empty());
+    }
+
+    #[test]
+    fn imports_native_mods_from_7z_rar_and_directory() {
+        let (home, library) = home("formats");
+
+        // .7z
+        let p7z = home.0.join("pack7z.7z");
+        let mut w = sevenz_rust2::ArchiveWriter::create(&p7z).unwrap();
+        w.push_archive_entry(
+            sevenz_rust2::ArchiveEntry::new_file("from7z/mod.json"),
+            Some(r#"{"format": 1, "name": "来自7z"}"#.as_bytes()),
+        )
+        .unwrap();
+        w.finish().unwrap();
+        import(&library, &p7z).unwrap();
+
+        // .rar (RAR5)
+        let prar = home.0.join("packrar.rar");
+        let mut b = rars::Builder::new(rars::ArchiveVersion::Rar50);
+        b.add_bytes(b"fromrar/mod.json".to_vec(), r#"{"format": 1, "name": "来自RAR"}"#.as_bytes().to_vec(), None, None)
+            .unwrap();
+        b.write_to_path(&prar, None).unwrap();
+        import(&library, &prar).unwrap();
+
+        // Already-extracted directory with dot in name
+        let pdir = home.0.join("FolderMod v1.2");
+        fs::create_dir(&pdir).unwrap();
+        fs::write(pdir.join("mod.json"), r#"{"format": 1, "name": "来自文件夹"}"#).unwrap();
+        import(&library, &pdir).unwrap();
+
+        assert_eq!(ids(&library), ["from7z", "fromrar", "FolderMod v1.2"]);
     }
 }

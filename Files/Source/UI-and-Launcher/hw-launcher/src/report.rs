@@ -126,6 +126,12 @@ fn describe(ls: &LauncherState, wish: &Wish, crash: Option<&Path>) -> Result<Str
     write!(text, "\r\n== 设置 ==\r\n{}\r\n", serde_json::to_string_pretty(&settings)?)?;
     let mods = privacy.clean(&serde_json::to_string_pretty(&mods::list(ls).diagnostics())?);
     write!(text, "\r\n== 打开的 Mod ==\r\n{mods}\r\n")?;
+    let hwmi_diag = privacy.clean(&serde_json::to_string_pretty(&crate::hwmi::diagnostics(
+        &ls.home,
+        &cfg,
+        ls.safe.is_some(),
+    ))?);
+    write!(text, "\r\n== HWMI ==\r\n{hwmi_diag}\r\n")?;
 
     let mut logs = vec![ls.log_dir().join("launcher.log"), ls.log_dir().join("launcher.prev.log")];
     if let Ok(dir) = process::game_dir(&cfg) {

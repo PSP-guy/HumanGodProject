@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-const DEFAULT_PROTO_DIR: &str = r"extracted\pc_protocol";
+const DEFAULT_PROTO_DIR: &str = r"C:\我的项目\地平线行者\Build\extracted\pc_protocol";
 const DEFAULT_OUT_FILE: &str = r"Core-and-Server\hw-core\src\dto\generated.rs";
 
 #[derive(Deserialize)]

@@ -324,4 +324,20 @@ dialog .buttons { margin-top: 1.2rem; flex-direction: row-reverse; } dialog .but
 #mod-list { transition: opacity .2s; } #mod-list[inert] { opacity: .45; }
 .mod { display: grid; grid-template-columns: 6rem minmax(0, 1fr) auto; gap: 1rem; align-items: center; margin-bottom: .6rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); }
 .mod.now { border-color: var(--accent); } .mod small { color: var(--soft); font-size: .87rem; } .mod b { margin-right: .7rem; font-size: 1.05rem; } .mod p { margin: .25rem 0 0; font-size: .92rem; overflow-wrap: anywhere; } .mod .facts { margin: .4rem 0 0; }
+.mod-section { margin-top: 0; }
+.mod-title { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; } .mod-title b { margin-right: 0; }
+.hwmi-tag { background: #2c3442; color: var(--accent); border: 1px solid #3f4b5e; font-size: .75rem; font-weight: 500; }
+.hwmi-box { margin-bottom: .8rem; }
+.hwmi-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.hwmi-head > div:first-child { flex: 1 1 20rem; min-width: 0; }
+.hwmi-head small { display: block; margin-top: .25rem; color: var(--soft); }
+.hwmi-links { display: grid; gap: .6rem; margin-top: .8rem; }
+.hwmi-link-item { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .75rem .9rem; background: var(--bg); border: 1px solid var(--line); border-radius: .6rem; }
+.hwmi-link-item > div:first-child { flex: 1 1 15rem; min-width: 0; }
+.hwmi-link-item .buttons { margin-top: 0; flex-direction: row; }
+.hwmi-link-item .buttons button { min-width: 0; }
+.hwmi-link-item b { display: block; font-size: .95rem; }
+.hwmi-link-item small { display: block; margin-top: .2rem; color: var(--soft); font-size: .83rem; }
+.hwmi-link { display: inline-block; margin-top: .35rem; color: var(--accent); font-size: .86rem; text-decoration: underline; word-break: break-all; user-select: text; }
+.hwmi-link:hover { filter: brightness(1.15); }
 .cover { display: grid; place-items: center; width: 6rem; height: 6rem; overflow: hidden; border-radius: .5rem; background: #0a0c10; color: var(--soft); } .cover img { width: 100%; height: 100%; object-fit: cover; }

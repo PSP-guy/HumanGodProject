@@ -129,7 +129,7 @@ pub fn resolve_entity_pictures(
 
 /// Candidate clip names inside a mod's model bundle that match a template hero's `AnimationClip`.
 ///
-/// Prefers the mod hero's own renamed clip (e.g. `MyHero_N01_Battle_Locomotion_Idle`) and falls back
+/// Prefers the mod hero's own renamed clip (e.g. `Asagi_N01_Battle_Locomotion_Idle`) and falls back
 /// to the template's exact clip name (e.g. `Pantheri_N01_Battle_Locomotion_Idle`) for `format: 1`.
 pub fn motion_candidates(template_clip: &str, old: &str, new: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(2);
@@ -144,7 +144,7 @@ pub fn motion_candidates(template_clip: &str, old: &str, new: &str) -> Vec<Strin
 
 /// Candidate game catalog `AnimationClip` names for a lobby animation name written in `mod.json`.
 ///
-/// Allows `format: 2` mods to write `MyHero_N01_Emotion_Gesture_*` / `MyHero_Emotion_Facial_*`
+/// Allows `format: 2` mods to write `Asagi_N01_Emotion_Gesture_*` / `Asagi_Emotion_Facial_*`
 /// without exposing the template hero's name, while still accepting exact vanilla clip names.
 pub fn template_motion_candidates(requested: &str, old: &str, new: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(2);
@@ -207,16 +207,16 @@ mod tests {
     #[test]
     fn motion_and_timeline_helpers_decouple_template_names() {
         assert_eq!(
-            motion_candidates("Pantheri_N01_Battle_Locomotion_Idle", "Pantheri", "MyHero"),
-            vec!["MyHero_N01_Battle_Locomotion_Idle", "Pantheri_N01_Battle_Locomotion_Idle"]
+            motion_candidates("Pantheri_N01_Battle_Locomotion_Idle", "Pantheri", "Asagi"),
+            vec!["Asagi_N01_Battle_Locomotion_Idle", "Pantheri_N01_Battle_Locomotion_Idle"]
         );
         assert_eq!(
-            motion_candidates("Pantheri_Emotion_Facial_Smile_001", "Pantheri", "MyHero"),
-            vec!["MyHero_Emotion_Facial_Smile_001", "Pantheri_Emotion_Facial_Smile_001"]
+            motion_candidates("Pantheri_Emotion_Facial_Smile_001", "Pantheri", "Asagi"),
+            vec!["Asagi_Emotion_Facial_Smile_001", "Pantheri_Emotion_Facial_Smile_001"]
         );
         assert_eq!(
-            template_motion_candidates("MyHero_N01_Emotion_Gesture_Idle", "Pantheri", "MyHero"),
-            vec!["MyHero_N01_Emotion_Gesture_Idle", "Pantheri_N01_Emotion_Gesture_Idle"]
+            template_motion_candidates("Asagi_N01_Emotion_Gesture_Idle", "Pantheri", "Asagi"),
+            vec!["Asagi_N01_Emotion_Gesture_Idle", "Pantheri_N01_Emotion_Gesture_Idle"]
         );
         assert_eq!(timeline_aliases("Action_Hit_Notify_Panthery_N01_Swordman_ArmingSwordAttack"), &["hit"]);
         assert_eq!(timeline_aliases("Action_ChangeCamera_Panthery_N01_Swordmaster_AbsoluteSwordAttack"), &["camera"]);

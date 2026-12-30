@@ -190,7 +190,7 @@ fn upgrade(dir: &Path, package: &Package, old: &Path, to: &Path) -> Result<PathB
         for name in package.files.keys().map(String::as_str).chain([MANIFEST]) {
             copy(&dir.join(name), &stage.join(name))?;
         }
-        for name in ["data", "mods", "mods_replaced"] {
+        for name in ["data", "mods", "mods_replaced", "hwmi", "hwmi_mods", "hwmi_mods_replaced"] {
             let source = home.join(name);
             if !source.try_exists()? {
                 continue;

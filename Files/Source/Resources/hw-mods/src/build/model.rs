@@ -1084,7 +1084,7 @@ fn tune_lobby_body_skin_material(material: &mut Value) -> Result<bool> {
         return Ok(false);
     }
     if has_saved_color(material, "_1st_ShadeColor") {
-        // UTS2 body skin (base hero bundle): lifts darker/redder external mod body texture onto
+        // UTS2 body skin (base hero bundle): lifts darker/redder Action Taimanin body texture onto
         // face & vanilla Horizon Walker body diffuse while matching face shadow & GI fill.
         const COLORS: [(&str, [f32; 4]); 7] = [
             ("_BaseColor", [1.010, 1.080, 1.080, 1.0]),
@@ -1132,7 +1132,7 @@ fn tune_lobby_body_skin_material(material: &mut Value) -> Result<bool> {
 
 /// Softens UTS2 face skin shade colors to match Horizon Walker Secret Room body shading
 /// (`_Skin_MatShadow_Color` ≈ (0.84, 0.76, 0.74)) when a Material defines `_1st_ShadeColor`.
-/// Returns `false` for non-UTS2 materials such as eye overlays (`mat_hero_eye`).
+/// Returns `false` for non-UTS2 materials such as eye overlays (`mat_asagi_eye`).
 fn tune_secret_face_material(material: &mut Value) -> Result<bool> {
     const COLORS: [(&str, [f32; 4]); 6] = [
         ("_BaseColor", [0.985, 0.985, 0.985, 1.0]),
@@ -1272,7 +1272,7 @@ mod tests {
         assert_eq!(floats[3].get("second").unwrap().float(), Some(-1.0));
 
         let mut tcp2_skin = fields(vec![
-            ("m_Name", Value::Bytes(b"mat_hero_skin_32".to_vec())),
+            ("m_Name", Value::Bytes(b"mat_asagi_skin_32".to_vec())),
             (
                 "m_SavedProperties",
                 fields(vec![
@@ -1303,7 +1303,7 @@ mod tests {
         assert!((floats[1].get("second").unwrap().float().unwrap() - 0.25).abs() < 1e-5);
 
         let mut cloth = fields(vec![
-            ("m_Name", Value::Bytes(b"mat_hero_pink_32_01".to_vec())),
+            ("m_Name", Value::Bytes(b"mat_asagi_pink_32_01".to_vec())),
             (
                 "m_SavedProperties",
                 fields(vec![
@@ -1315,7 +1315,7 @@ mod tests {
         assert!(!tune_lobby_body_skin_material(&mut cloth).unwrap());
 
         let mut body11 = fields(vec![
-            ("m_Name", Value::Bytes(b"mat_hero_body_11".to_vec())),
+            ("m_Name", Value::Bytes(b"mat_asagi_body_11".to_vec())),
             (
                 "m_SavedProperties",
                 fields(vec![

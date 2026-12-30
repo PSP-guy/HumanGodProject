@@ -11,6 +11,7 @@ pub mod event_dates;
 pub mod event_end;
 pub mod event_page;
 pub mod free_shop;
+pub mod gacha_stage;
 pub mod landing;
 pub mod lobby_adjutant;
 pub mod map_background;
@@ -50,6 +51,7 @@ static INSTALL_DAMAGE: Fuse = Fuse::new("install.damage_effect");
 static INSTALL_LANDING: Fuse = Fuse::new("install.landing");
 static INSTALL_SUPPORT: Fuse = Fuse::new("install.support");
 static INSTALL_LOBBY: Fuse = Fuse::new("install.lobby_adjutant");
+static INSTALL_GACHA: Fuse = Fuse::new("install.gacha_stage");
 
 pub fn bootstrap_worker() {
     // First, before anything slow: the game must not get to look up il2cpp_init before us.
@@ -153,6 +155,7 @@ pub fn bootstrap_worker() {
     let mut chat_ok = !cfg.enable_chat_scroll_fix;
     let mut chat_unlock_ok = false;
     let mut lobby_ok = !cfg.enable_lobby_fallback;
+    let mut gacha_ok = false;
 
     for _ in 0..300 {
         if no_guard_ok
@@ -172,6 +175,7 @@ pub fn bootstrap_worker() {
             && chat_ok
             && chat_unlock_ok
             && lobby_ok
+            && gacha_ok
         {
             break;
         }
@@ -235,6 +239,9 @@ pub fn bootstrap_worker() {
                     if !lobby_ok {
                         lobby_ok = guarded(&INSTALL_LOBBY, false, || lobby_adjutant::install(&api, dom));
                     }
+                    if !gacha_ok {
+                        gacha_ok = guarded(&INSTALL_GACHA, true, || gacha_stage::install(&api, dom));
+                    }
                 });
             }
         }
@@ -255,6 +262,7 @@ pub fn bootstrap_worker() {
             && chat_ok
             && chat_unlock_ok
             && lobby_ok
+            && gacha_ok
         {
             break;
         }
@@ -263,6 +271,6 @@ pub fn bootstrap_worker() {
 
     logger::push_diag_event(
         "hw_patch_ready",
-        &format!("url={url_ok} no_guard={no_guard_ok} shop={shop_ok} prices={price_ok} auto_login={login_ok} chat_scroll={chat_ok} chat_unlock={chat_unlock_ok} lobby={lobby_ok} events={events_ok} prize_text={prizes_ok} event_end={end_ok} event_page={page_ok} map_title={title_ok} map_background={background_ok} entrance={entrance_ok} damage_effect={damage_ok} landing={landing_ok} support={support_ok}"),
+        &format!("url={url_ok} no_guard={no_guard_ok} shop={shop_ok} prices={price_ok} auto_login={login_ok} chat_scroll={chat_ok} chat_unlock={chat_unlock_ok} lobby={lobby_ok} gacha_stage={gacha_ok} events={events_ok} prize_text={prizes_ok} event_end={end_ok} event_page={page_ok} map_title={title_ok} map_background={background_ok} entrance={entrance_ok} damage_effect={damage_ok} landing={landing_ok} support={support_ok}"),
     );
 }

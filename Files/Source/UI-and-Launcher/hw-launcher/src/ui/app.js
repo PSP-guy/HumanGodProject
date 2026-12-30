@@ -346,7 +346,7 @@ async function backupNow() {
   return name ? call("backup", { name }) : null;
 }
 
-const safeNote = "安全模式 · 本次暂停 Mod 和 BepInEx。正在使用存档副本，本次进度不会写回原档。";
+const safeNote = "安全模式 · 本次暂停 Mod、HWMI 和 BepInEx。正在使用存档副本，本次进度不会写回原档。";
 
 function modeButton(look) {
   const safe = status?.safe_mode;
@@ -360,7 +360,7 @@ function modeButton(look) {
     }
     const note = safe
       ? "重启后使用原存档和原来的 Mod 启用顺序。本次排查进度会丢弃。"
-      : "启动器将重启一次，暂停 Mod 和 BepInEx。你可以使用当前存档的临时副本测试游戏，进度不会写回原档。下次正常打开时恢复原设置。";
+      : "启动器将重启一次，暂停 Mod、HWMI 和 BepInEx。你可以使用当前存档的临时副本测试游戏，进度不会写回原档。下次正常打开时恢复原设置。";
     if (await ask(label, el("p", {}, note), "重启启动器")) window.ipc.postMessage("switch-mode");
   });
 }
@@ -415,7 +415,7 @@ pages.home = {
       blocked: ["现在还不能开始", problem],
       damaged: ["程序文件不完整", problem],
       preparing: ["正在准备 Mod", `${preparing()}。Mod 更新后的第一次会久一点，完成后就能开始。`],
-      ready: [save?.registered ? `欢迎回来，${save.nickname}` : "欢迎来到地平线行者", status.safe_mode ? "本次暂停 Mod 和 BepInEx，退出后丢弃测试进度。" : "一切正常，可以开始。"],
+      ready: [save?.registered ? `欢迎回来，${save.nickname}` : "欢迎来到地平线行者", status.safe_mode ? "本次暂停 Mod、HWMI 和 BepInEx，退出后丢弃测试进度。" : "一切正常，可以开始。"],
       starting: ["正在启动游戏", "补丁已装好，正在等 Steam 打开游戏。第一次可能要等一会儿。"],
       running: ["游戏运行中", connected ? "已连接。游戏过程中请不要关闭启动器。" : "正在等游戏连接。请不要关闭启动器。"],
     };
@@ -636,17 +636,28 @@ pages.mods = {
   title: "Mod",
   async open(page) {
     if (status?.safe_mode) {
-      page.append(el("h1", {}, "Mod 已暂停"), el("p.lead", {}, "原来的文件和启用顺序已保留。返回正常模式后可继续导入或调整。"), modeButton("go"));
+      page.append(el("h1", {}, "Mod 已暂停"), el("p.lead", {}, "原来的文件和启用顺序已保留（含 HWMI 换装）。返回正常模式后可继续导入或调整。"), modeButton("go"));
       return;
     }
-    const importing = button("go", "导入 Mod", () => this.import());
-    $("line").replaceChildren(el("div.buttons", {}, importing, button("plain", "打开 Mod 文件夹", () => call("open-mods", {})), button("plain", "重新读取", () => this.load())));
+    const importing = button("go", "导入 Mod", () => this.import("pick-mod"), {
+      title: "支持 .zip、.7z、.rar 压缩包（内容 Mod、HWMI 换装 Mod 或工具包）",
+    });
+    const importingHwmi = el("button.plain", {
+      id: "hwmi-open-menu", type: "button",
+      title: "查看 HWMI 换装工具下载链接并导入压缩包（支持 .zip / .7z / .rar）",
+      onclick: () => this.openHwmiMenu(),
+    }, "导入 HWMI");
+    const importingFolder = button("plain", "导入文件夹", () => this.import("pick-mod-folder"), {
+      id: "mod-import-folder",
+      title: "直接导入已经解压好的 Mod 或 HWMI 文件夹",
+    });
+    $("line").replaceChildren(el("div.buttons", {}, importing, importingHwmi, importingFolder, button("plain", "打开 Mod 文件夹", () => call("open-mods", {})), button("plain", "重新读取", () => this.load())));
     page.append(el("div", { id: "mod-lock" }), el("div", { id: "mod-list" }));
     this.wait(Boolean(this.busy));
     await this.load();
   },
   async load() {
-    this.data = await call("mods");
+    [this.data, this.hwmi] = await Promise.all([call("mods"), call("hwmi")]);
     await getCatalog();
     if (pages[current] === this) markMenu();
     if ($("mod-list")) redrawn(() => $("mod-list"), () => this.draw());
@@ -668,17 +679,117 @@ pages.mods = {
     showProgress(isBusy);
     if (isBusy) setTimeout(refresh, 300);
   },
-  /** Lets the player choose a zip, and puts what is in it to use. */
-  async import() {
+  /** Lets the player choose an archive (.zip/.7z/.rar) or extracted folder (auto-detects native Mod, HWMI Mod or HWMI tool). */
+  async import(picker = "pick-mod") {
     if (this.busy || this.asking) return null;
     if (locked()) throw new Error("游戏正在运行，请先退出游戏再导入 Mod");
-    const { path } = await call("pick-mod", {});
+    const { path } = await call(picker, {});
     if (!path) return null;
     this.busy = true;
     this.wait(true);
     try { return await this.change("import-mod", { path }); } finally { this.busy = false; this.wait(false); }
   },
-  /** Confirms and permanently deletes a mod folder from the library. */
+  /** Opens a guided modal with embedded GameBanana links and a direct button to import the HWMI archive. */
+  async openHwmiMenu() {
+    if (this.busy || this.asking) return;
+    const installed = Boolean(this.hwmi?.installed);
+    const openLink = (target) => (e) => {
+      e.preventDefault();
+      call("open-hwmi-page", { target }).catch((err) => toast(err.message, true));
+    };
+    const copyLink = (url) => async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        toast("链接已复制");
+      } catch {
+        toast("未能自动复制，请直接选中网址复制", true);
+      }
+    };
+    const linkRow = (label, url, target, desc) => el("div.hwmi-link-item", {},
+      el("div", {},
+        el("b", {}, label),
+        el("small", {}, desc),
+        el("a.hwmi-link", { href: url, onclick: openLink(target) }, url)),
+      el("div.buttons", {},
+        el("button.plain.small", { type: "button", onclick: openLink(target) }, "打开网页"),
+        el("button.plain.small", { type: "button", onclick: copyLink(url) }, "复制")));
+    this.asking = true;
+    let choice = -1;
+    try {
+      const body = [
+        el("p", {}, "HWMI 是角色外观换装工具。因为开源协议限制，需要你自己先下载一次压缩包，再导入启动器："),
+        el("div.hwmi-links", {},
+          linkRow("1. 下载 HWMI 工具包", "https://gamebanana.com/tools/20672", "tool", "在页面下载玩家版压缩包（如 _hwmi_xxxxx.zip / .7z / .rar），不用解压。"),
+          linkRow("2. 浏览 HWMI 换装 Mod（可选）", "https://gamebanana.com/games/23295", "mods", "支持 .zip / .7z / .rar 压缩包或已解压文件夹，点「导入 Mod」或「导入文件夹」即可。")),
+        el("p.lead", { style: "margin:.8rem 0 0" }, "导入后只保存在启动器自己的文件夹里，不改动 Steam 游戏目录，也不影响存档。"),
+        locked() && el("p.note", { style: "margin:.6rem 0 0" }, "游戏正在运行，请先退出游戏再导入或更新工具包。"),
+      ].filter(Boolean);
+      choice = await choose(
+        installed ? "导入 / 更新 HWMI 换装工具" : "导入 HWMI 换装工具",
+        body,
+        [[installed ? "选择压缩包并更新" : "选择压缩包并导入", "go", null, { disabled: locked() }]],
+      );
+    } finally {
+      this.asking = false;
+    }
+    if (choice !== 0) return;
+    try {
+      const done = await this.importHwmiRuntime();
+      toast(done?.message);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      refresh();
+    }
+  },
+  /** Imports or updates the HWMI (3DMigoto) runtime archive without touching existing HWMI mods. */
+  async importHwmiRuntime() {
+    if (this.busy || this.asking) return null;
+    if (locked()) throw new Error("游戏正在运行，请先退出游戏再导入 HWMI 工具");
+    const { path } = await call("pick-hwmi-runtime", {});
+    if (!path) return null;
+    this.busy = true;
+    this.wait(true);
+    try {
+      const done = await call("import-hwmi-runtime", { path });
+      await this.load();
+      return done;
+    } finally {
+      this.busy = false;
+      this.wait(false);
+    }
+  },
+  /** Removes the imported HWMI runtime while keeping all HWMI appearance mod folders intact. */
+  async removeHwmiRuntime() {
+    if (this.busy || this.asking) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再移除 HWMI 工具", true);
+    this.asking = true;
+    let yes = false;
+    try {
+      yes = await ask("移除 HWMI 换装工具？", [
+        el("p", {}, "将移除启动器目录下的 hwmi 工具文件夹，不影响 Steam 游戏文件夹，也不影响存档。"),
+        el("p.lead", { style: "margin:.5rem 0 0" }, "你导入的 HWMI 换装 Mod 会继续保留在 hwmi_mods 文件夹里，以后重新导入工具包就能马上恢复使用。"),
+      ], "移除", { danger: true });
+    } finally {
+      this.asking = false;
+    }
+    if (!yes || this.busy) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再移除 HWMI 工具", true);
+    this.busy = true;
+    this.wait(true);
+    try {
+      const done = await call("remove-hwmi-runtime", {});
+      toast(done?.message);
+      await this.load();
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      this.busy = false;
+      this.wait(false);
+      refresh();
+    }
+  },
+  /** Confirms and permanently deletes a native mod folder from the library. */
   async remove(m) {
     if (this.busy || this.asking) return;
     if (locked()) return toast("游戏正在运行，请先退出游戏再删除 Mod", true);
@@ -718,8 +829,46 @@ pages.mods = {
       refresh();
     }
   },
-  /** Turns on exactly these, in this order. */
+  /** Confirms and permanently deletes an HWMI appearance mod folder. */
+  async removeHwmi(m) {
+    if (this.busy || this.asking) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再删除换装 Mod", true);
+    this.asking = true;
+    let yes = false;
+    try {
+      yes = await ask(`删除 HWMI 换装 Mod「${m.name}」？`, [
+        el("p", {}, `将彻底删除文件夹 hwmi_mods\\${m.id}，删除后无法从启动器找回。`),
+        el("p.lead", { style: "margin:.5rem 0 0" }, "这是外观换装 Mod，删除不会影响你的存档。"),
+      ], "删除", { danger: true });
+    } finally {
+      this.asking = false;
+    }
+    if (!yes || this.busy) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再删除换装 Mod", true);
+    this.busy = true;
+    this.wait(true);
+    try {
+      const done = await call("delete-hwmi-mod", { id: m.id });
+      toast(done?.message);
+      await this.load();
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      this.busy = false;
+      this.wait(false);
+      refresh();
+    }
+  },
+  /** Turns on exactly these native mods, in this order. */
   enable(ids) { return this.change("mods", { enabled: ids }); },
+  /** Turns on exactly these HWMI mods, in this order. */
+  async enableHwmi(ids) {
+    try {
+      return await call("hwmi", { enabled: ids });
+    } finally {
+      await this.load();
+    }
+  },
   async change(path, body) {
     try {
       return await call(path, body);
@@ -731,6 +880,8 @@ pages.mods = {
   },
   draw() {
     const { mods, problem } = this.data, on = mods.filter((m) => m.is_on).map((m) => m.id);
+    const hwmi = this.hwmi ?? { installed: false, version: null, enabled: true, require_admin: false, mods: [], problem: null };
+    const hwmiOn = hwmi.mods.filter((m) => m.is_on).map((m) => m.id);
     const act = (work) => async () => {
       if (this.busy) return;
       this.busy = true;
@@ -742,6 +893,12 @@ pages.mods = {
       [list[from], list[to]] = [list[to], list[from]];
       return el("button.round", { type: "button", title: by < 0 ? "往前移" : "往后移，重复的内容以后面的为准", "aria-label": `${by < 0 ? "往前移" : "往后移"}：${m.name}`,
         disabled: locked() || to < 0 || to >= on.length, onclick: act(() => this.enable(list)) }, by < 0 ? "↑" : "↓");
+    };
+    const moveHwmi = (m, by) => {
+      const from = hwmiOn.indexOf(m.id), to = from + by, list = [...hwmiOn];
+      [list[from], list[to]] = [list[to], list[from]];
+      return el("button.round", { type: "button", title: by < 0 ? "往前移" : "往后移", "aria-label": `${by < 0 ? "往前移" : "往后移"}：${m.name}`,
+        disabled: locked() || to < 0 || to >= hwmiOn.length, onclick: act(() => this.enableHwmi(list)) }, by < 0 ? "↑" : "↓");
     };
     const card = (m) => {
       const cover = m.has_cover ? el("img", { alt: "", src: `/api/launcher/mod-cover?id=${encodeURIComponent(m.id)}` }) : drawing("mods");
@@ -756,10 +913,59 @@ pages.mods = {
           m.problem && el("p.bad-text", {}, `不能用：${m.problem}`), m.notes.map((note) => el("p.note", {}, note))),
         el("div.buttons", {}, m.is_on && on.length > 1 && [move(m, -1), move(m, 1)], el("label.switch", {}, toggle), remove));
     };
+    const hwmiCard = (m) => {
+      const cover = m.has_cover ? el("img", { alt: "", src: `/api/launcher/hwmi-cover?id=${encodeURIComponent(m.id)}` }) : drawing("mods");
+      const active = m.is_on && !m.problem && hwmi.installed && hwmi.enabled;
+      const toggle = el("input", { id: "hwmi-mod-" + m.id, type: "checkbox", role: "switch", checked: m.is_on, disabled: locked() || (!m.is_on && Boolean(m.problem)), "aria-label": `使用 HWMI 换装 ${m.name}`,
+        onchange: act(() => this.enableHwmi(m.is_on ? hwmiOn.filter((id) => id !== m.id) : [...hwmiOn, m.id])) });
+      const remove = el("button.danger.small", { id: "hwmi-delete-" + m.id, type: "button", title: `删除 ${m.name}`, "aria-label": `删除 ${m.name}`,
+        disabled: locked(), onclick: () => this.removeHwmi(m) }, "删除");
+      return el("div.mod" + (active ? ".now" : ""), {}, el("div.cover", {}, cover),
+        el("div", {},
+          el("div.mod-title", {}, el("b", {}, m.name), el("span.tag.hwmi-tag", {}, "HWMI 换装")),
+          m.ini_count > 0 && el("small", {}, `含 ${m.ini_count} 个换装配置 · 不影响存档`),
+          m.problem && el("p.bad-text", {}, `不能用：${m.problem}`)),
+        el("div.buttons", {}, m.is_on && hwmiOn.length > 1 && [moveHwmi(m, -1), moveHwmi(m, 1)], el("label.switch", {}, toggle), remove));
+    };
+    const hwmiMasterToggle = el("input", {
+      id: "hwmi-master-toggle", type: "checkbox", role: "switch", checked: hwmi.enabled, disabled: locked(),
+      "aria-label": "启用 HWMI 换装工具",
+      onchange: act(async () => {
+        await call("config", { ...status.config, hwmi_enabled: !hwmi.enabled });
+        await refresh();
+        await this.load();
+      }),
+    });
+    const hwmiStatusText = hwmi.installed
+      ? (hwmi.enabled
+        ? "不改动游戏文件夹，也不影响存档。游戏里按 F6 可临时开关，F10 重新加载，F12 查看快捷键。"
+        : "已暂停。打开右侧总开关后，下次开始游戏会自动加载已开启的换装 Mod。")
+      : (hwmi.mods.length > 0
+        ? `已经导入了 ${hwmi.mods.length} 个换装 Mod，点上面的“导入 HWMI”导入工具包（如 _hwmi_*.zip）后就会在游戏里生效。`
+        : "想用 GameBanana 上的角色换装 Mod，点上面的“导入 HWMI”查看下载链接并导入工具包。之后换装 Mod 都能直接点“导入 Mod”一键导入。");
+    const hwmiBox = el("div.box.hwmi-box", {},
+      el("div.hwmi-head", {},
+        el("div", {},
+          el("div.mod-title", {},
+            el("b", {}, hwmi.installed ? "HWMI 换装工具已就绪" : "HWMI 换装工具（未导入）"),
+            hwmi.version && el("span.tag.hwmi-tag", {}, `v${hwmi.version}`)),
+          el("small", {}, hwmiStatusText),
+          hwmi.problem && el("p.bad-text", { style: "margin-top:.35rem" }, `异常：${hwmi.problem}`)),
+        el("div.buttons", {},
+          hwmi.installed && el("label.switch", { title: "开启或暂停全部 HWMI 换装" }, hwmiMasterToggle),
+          hwmi.installed && el("button.plain.small", { id: "hwmi-import-runtime", type: "button", disabled: locked(), onclick: () => this.openHwmiMenu() }, "更新工具包"),
+          (hwmi.installed || hwmi.mods.length > 0) && button("plain.small", "打开换装文件夹", () => call("open-hwmi-mods", {})),
+          hwmi.installed && el("button.danger.small", { id: "hwmi-remove-runtime", type: "button", disabled: locked(), onclick: () => this.removeHwmiRuntime() }, "移除工具包"))));
+
     $("mod-list").replaceChildren(...[
-      problem && el("p.notice.bad", {}, `所有 Mod 都没有生效：${problem}`),
+      el("h3.divider.mod-section", {}, "游戏内容 Mod（新角色、剧情、道具）"),
+      problem && el("p.notice.bad", {}, `所有内容 Mod 都没有生效：${problem}`),
       ...mods.map(card),
-      !mods.length && el("p.notice", {}, "还没有 Mod。点上面的“导入 Mod”，选择 Mod 的 zip 压缩包就行，不用解压。"),
+      !mods.length && el("p.notice", {}, "还没有内容 Mod。点上面的“导入 Mod”（支持 .zip / .7z / .rar），或点“导入文件夹”选择已解压的目录就行。"),
+      el("h3.divider", {}, "HWMI 换装 Mod（角色外观、服装）"),
+      hwmiBox,
+      ...hwmi.mods.map(hwmiCard),
+      hwmi.installed && !hwmi.mods.length && el("p.notice", {}, "还没有 HWMI 换装 Mod。点上面的“导入 Mod”（支持 .zip / .7z / .rar），或点“导入文件夹”即可一键导入。"),
     ].filter(Boolean));
   },
 };
@@ -2083,8 +2289,11 @@ pages.launcher = {
       el("h3.divider", {}, "窗口"),
       el("div.row", {}, el("div", {}, "点关闭按钮时", el("small", {}, "缩小到托盘后，启动器在时钟旁边继续运行，游戏不会断线。")), configBox("on_close", ON_CLOSE)),
       el("h3.divider", {}, "高级"),
-      status.safe_mode ? el("p.lead", {}, "安全模式暂停 BepInEx，下次正常启动游戏时恢复原设置。")
-        : toggle("bepinex_enabled", "启用 BepInEx", "只有另外装了第三方插件才需要，一般不用开。"),
+      ...(status.safe_mode ? [el("p.lead", {}, "安全模式暂停 BepInEx 和 HWMI，下次正常启动游戏时恢复原设置。")]
+        : [
+          toggle("bepinex_enabled", "启用 BepInEx", "只有另外装了第三方插件才需要，一般不用开。"),
+          toggle("hwmi_require_admin", "HWMI 以管理员权限运行", "一般不用开。只有当你平时用管理员身份运行 Steam 或游戏时才需要打开。"),
+        ]),
       el("p.lead", { style: "margin-top:1rem" }, `启动器版本 ${status.version}`));
   },
 };

@@ -109,6 +109,29 @@ pub fn run(ls: &LauncherState) -> Vec<Check> {
             }),
         ));
     }
+    if ls.safe.is_none() {
+        let hwmi = crate::hwmi::status(&ls.home, &cfg, false);
+        let active = hwmi.mods.iter().filter(|m| m.is_on && m.problem.is_none()).count();
+        if hwmi.installed || hwmi.problem.is_some() || !hwmi.mods.is_empty() {
+            let (level, text) = if let Some(err) = hwmi.problem {
+                (Level::Bad, err)
+            } else if hwmi.installed {
+                let ver = hwmi.version.map(|v| format!("（版本 {v}）")).unwrap_or_default();
+                if !hwmi.enabled {
+                    (Level::Note, format!("已导入{ver}，但当前在启动器中关闭"))
+                } else if active == 0 {
+                    (Level::Good, format!("已就绪{ver}，当前未启用任何换装 Mod，启动游戏时不会注入"))
+                } else {
+                    (Level::Good, format!("已就绪{ver}，已启用 {active} 个换装 Mod，开始游戏时自动启动"))
+                }
+            } else if active > 0 {
+                (Level::Note, format!("已启用 {active} 个 HWMI 换装 Mod，但尚未导入 HWMI 工具包"))
+            } else {
+                (Level::Note, "有 HWMI 换装 Mod，但尚未导入 HWMI 工具包".into())
+            };
+            all.push(Check { title: "HWMI 换装工具", level, text });
+        }
+    }
     all.extend(missing_files(ls).into_iter().map(|(level, text)| Check {
         title: "程序文件",
         level,

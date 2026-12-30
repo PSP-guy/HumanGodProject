@@ -602,12 +602,12 @@ mod tests {
 
     #[test]
     fn shard_texts_and_stats_match_game_conventions() {
-        let name = Text::All("示例先锋".into());
-        assert_eq!(shard_name(&name).of("ChineseSimplified"), "示例先锋的未来结晶");
-        assert_eq!(shard_name(&name).of("English"), "示例先锋's Future Crystal");
+        let name = Text::All("井河阿莎姬".into());
+        assert_eq!(shard_name(&name).of("ChineseSimplified"), "井河阿莎姬的未来结晶");
+        assert_eq!(shard_name(&name).of("English"), "井河阿莎姬's Future Crystal");
         assert_eq!(
             shard_simple_text(&name).of("ChineseSimplified"),
-            "蕴含示例先锋灵魂碎片的结晶，可用于护卫的晋升材料。"
+            "蕴含井河阿莎姬灵魂碎片的结晶，可用于护卫的晋升材料。"
         );
         let stats = shard_stats(241);
         let arr = stats.as_array().unwrap();
@@ -618,8 +618,8 @@ mod tests {
 
     #[test]
     fn shard_icon_prefers_custom_crystal_over_face_fallback() {
-        let custom = "ItemIcon_RaiseMaterial_Hero_MyHeroFutureCrystal";
-        let face = "UI_Icon_Hero_MyHero_N01";
+        let custom = "ItemIcon_RaiseMaterial_Hero_AsagiFutureCrystal";
+        let face = "UI_Icon_Hero_Asagi_N01";
         assert_eq!(
             pick_shard_icon(custom.into(), face.into(), |name| name == custom || name == face).as_deref(),
             Some(custom)

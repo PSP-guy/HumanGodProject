@@ -373,7 +373,7 @@ fn plain_mod_id(id: &str) -> Result<()> {
 
 /// Preflight every file and folder inside a mod before moving or removing anything, so a redirect, read-only attribute
 /// or open handle refuses cleanly without leaving half-deleted files.
-fn check_deletable(path: &Path, depth: usize) -> Result<()> {
+pub(crate) fn check_deletable(path: &Path, depth: usize) -> Result<()> {
     ensure!(depth <= 64, "{} 目录层级过深，已停止删除，请手动检查", path.display());
     let meta = fs::symlink_metadata(path).with_context(|| format!("无法检查 {}", path.display()))?;
     ensure!(

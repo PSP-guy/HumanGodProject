@@ -1136,17 +1136,17 @@ mod tests {
             ("Achievement.AchievementUIName.96.1".into(), "ReplayLove.ReplayEvent.EventUIName.9916.1.1".into()),
         ]);
         let texts = BTreeMap::from([
-            ("BodyTouch1227.EnterReactions.Text.60100.20.0".into(), Text::All("CustomHero lounge".into())),
-            ("ReplayLove.ReplayEvent.EventUIName.9916.1.1".into(), Text::All("异界而来的示例先锋".into())),
+            ("BodyTouch1227.EnterReactions.Text.60100.20.0".into(), Text::All("Asagi lounge".into())),
+            ("ReplayLove.ReplayEvent.EventUIName.9916.1.1".into(), Text::All("异界而来的最强对魔忍".into())),
         ]);
         let old = HashMap::from([("BodyTouch1227.EnterReactions.Text.21.20.0", "Pantheri lounge")]);
         assert_eq!(
             resolve_copy("BodyTouch1227.EnterReactions.Text.60104.20.0", &copies, &texts, &old, LANGUAGES[0]).as_deref(),
-            Some("CustomHero lounge")
+            Some("Asagi lounge")
         );
         assert_eq!(
             resolve_copy("Achievement.AchievementUIName.96.1", &copies, &texts, &old, LANGUAGES[0]).as_deref(),
-            Some("异界而来的示例先锋")
+            Some("异界而来的最强对魔忍")
         );
         assert_eq!(
             resolve_copy("BodyTouch1227.EnterReactions.Text.60100.20.0", &copies, &BTreeMap::new(), &old, LANGUAGES[0])

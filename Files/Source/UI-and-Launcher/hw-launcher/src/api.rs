@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{bail, ensure, Context, Result};
 use axum::extract::{Query, Request, State};
@@ -27,11 +27,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{detect_game_dir, save_config, LauncherConfig};
 use crate::desktop::{self, Pick};
+use crate::hwmi::{HwmiStatus, ZipKind};
 use crate::mods::{InSave, ModList, Mods};
 use crate::news::News;
 use crate::pipe_diag::DiagLogBuffer;
 use crate::process::{lock, Launch};
-use crate::{checks, mods, news, process, report, saves};
+use crate::{checks, hwmi, mods, news, process, report, saves};
 use hw_mods::Progress;
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
@@ -45,6 +46,34 @@ const MAX_MAIL_LINES: usize = 20;
 /// Every weapon and stigma takes a place of its own in the bag.
 const MAX_GEAR: i32 = 100;
 const LOG_LINES: usize = 300;
+
+/// Optional link from API handlers back to the desktop window (no-op in `--headless` mode).
+#[derive(Clone, Default)]
+pub struct WindowControl {
+    sink: Arc<OnceLock<Box<dyn Fn(bool) + Send + Sync>>>,
+}
+
+impl WindowControl {
+    pub fn bind(&self, sink: impl Fn(bool) + Send + Sync + 'static) {
+        let _ = self.sink.set(Box::new(sink));
+    }
+
+    /// Minimizes the launcher window before arming HWMI so its fullscreen surface yields to the game.
+    pub fn minimize(&self) -> bool {
+        let Some(sink) = self.sink.get() else {
+            return false;
+        };
+        sink(false);
+        true
+    }
+
+    /// Restores the launcher window when a launch fails right after minimizing.
+    pub fn restore(&self) {
+        if let Some(sink) = self.sink.get() {
+            sink(true);
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct LauncherState {
@@ -65,6 +94,7 @@ pub struct LauncherState {
     pub offline: bool,
     pub mods: Arc<Mods>,
     pub safe: Option<Arc<crate::safe_mode::Session>>,
+    pub window: WindowControl,
 }
 
 impl LauncherState {
@@ -76,6 +106,7 @@ impl LauncherState {
         let mut cfg = self.config();
         if self.safe.is_some() {
             cfg.bepinex_enabled = false;
+            cfg.hwmi_enabled = false;
         }
         cfg
     }
@@ -262,8 +293,15 @@ async fn set_config(State(ls): State<LauncherState>, Json(new): Json<LauncherCon
         new.knows_tray |= current.knows_tray;
         if ls.safe.is_some() {
             new.bepinex_enabled = current.bepinex_enabled;
+            new.hwmi_enabled = current.hwmi_enabled;
+            new.hwmi_require_admin = current.hwmi_require_admin;
         }
         save_config(&ls.data_dir.join("launcher_config.json"), &new)?;
+        if ls.safe.is_none() && new.hwmi_require_admin != old.hwmi_require_admin {
+            if let Err(e) = hwmi::sync_d3dx_ini(&ls.home, new.hwmi_require_admin) {
+                tracing::warn!("hwmi sync_d3dx_ini: {e:#}");
+            }
+        }
         ls.server_state.set_game_dir(new.game_dir());
         ls.server_state.set_ex_rate(new.ex_rate);
         *current = new;
@@ -340,7 +378,7 @@ async fn launch(State(ls): State<LauncherState>) -> ActionResult {
         checks::launch(ls, &cfg)?;
         mods::apply(ls)?;
         // Revalidate after Mod preparation, immediately before committing the patch.
-        process::launch_game(&ls.home, &cfg, ls.active_port, &ls.launch)
+        process::launch_game(&ls.home, &cfg, ls.active_port, &ls.launch, &ls.window)
     })
     .await
 }
@@ -743,13 +781,29 @@ async fn pick_mod(State(_): State<LauncherState>) -> Result<Json<Picked>, Refusa
     read(|| Ok(Picked { path: picked(Pick::OpenMod)?.map(|p| p.to_string_lossy().into_owned()) })).await
 }
 
+async fn pick_mod_folder(State(_): State<LauncherState>) -> Result<Json<Picked>, Refusal> {
+    read(|| Ok(Picked { path: picked(Pick::OpenModFolder)?.map(|p| p.to_string_lossy().into_owned()) })).await
+}
+
 #[derive(Deserialize)]
 struct ModZipReq {
     path: PathBuf,
 }
 
 async fn import_mod(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>) -> ActionResult {
-    change("import mod", ls, move |ls| mods::import(ls, &req.path)).await
+    change("import mod", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不导入 Mod，请返回正常模式");
+        let admin = ls.config().hwmi_require_admin;
+        match hwmi::classify_zip(&req.path)? {
+            ZipKind::NativeMod => mods::import(ls, &req.path),
+            ZipKind::HwmiRuntime => hwmi::import_runtime(&ls.home, &req.path, admin).map_err(process::preflight::explain),
+            ZipKind::HwmiMod => hwmi::import_mod(&ls.home, &req.path, admin).map_err(process::preflight::explain),
+            ZipKind::Unknown => {
+                bail!("没有找到 mod.json，也没有找到有效的 HWMI 换装配置（.ini）。如果里面还有嵌套压缩包，请先解压出来")
+            }
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -759,6 +813,102 @@ struct ModIdReq {
 
 async fn delete_mod(State(ls): State<LauncherState>, Json(req): Json<ModIdReq>) -> ActionResult {
     change("delete mod", ls, move |ls| mods::delete(ls, &req.id)).await
+}
+
+// ---- hwmi ----
+
+async fn hwmi_status(State(ls): State<LauncherState>) -> Result<Json<HwmiStatus>, Refusal> {
+    read(move || Ok(hwmi::status(&ls.home, &ls.config(), ls.safe.is_some()))).await
+}
+
+async fn enable_hwmi(State(ls): State<LauncherState>, Json(req): Json<ModsReq>) -> ActionResult {
+    change("hwmi mods", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不更改 HWMI 启用列表，请返回正常模式");
+        hwmi::enable_mods(&ls.home, &req.enabled, ls.config().hwmi_require_admin)
+            .map(|()| String::new())
+            .map_err(process::preflight::explain)
+    })
+    .await
+}
+
+async fn pick_hwmi_runtime(State(_): State<LauncherState>) -> Result<Json<Picked>, Refusal> {
+    read(|| Ok(Picked { path: picked(Pick::OpenHwmiRuntime)?.map(|p| p.to_string_lossy().into_owned()) })).await
+}
+
+async fn import_hwmi_runtime(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>) -> ActionResult {
+    change("import hwmi runtime", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不导入 HWMI 工具，请返回正常模式");
+        hwmi::import_runtime(&ls.home, &req.path, ls.config().hwmi_require_admin).map_err(process::preflight::explain)
+    })
+    .await
+}
+
+async fn remove_hwmi_runtime(State(ls): State<LauncherState>) -> ActionResult {
+    change("remove hwmi runtime", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不移除 HWMI 工具，请返回正常模式");
+        hwmi::remove_runtime(&ls.home).map_err(process::preflight::explain)
+    })
+    .await
+}
+
+async fn import_hwmi_mod(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>) -> ActionResult {
+    change("import hwmi mod", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不导入 HWMI Mod，请返回正常模式");
+        hwmi::import_mod(&ls.home, &req.path, ls.config().hwmi_require_admin).map_err(process::preflight::explain)
+    })
+    .await
+}
+
+async fn delete_hwmi_mod(State(ls): State<LauncherState>, Json(req): Json<ModIdReq>) -> ActionResult {
+    change("delete hwmi mod", ls, move |ls| {
+        ensure!(ls.safe.is_none(), "安全模式不删除 HWMI Mod，请返回正常模式");
+        hwmi::delete_mod(&ls.home, &req.id, ls.config().hwmi_require_admin).map_err(process::preflight::explain)
+    })
+    .await
+}
+
+async fn hwmi_cover(State(ls): State<LauncherState>, Query(req): Query<CoverReq>) -> Response {
+    if ls.safe.is_some() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let home = ls.home.clone();
+    let picture = tokio::task::spawn_blocking(move || {
+        let (path, mime) = hwmi::cover(&home, &req.id)?;
+        Some((std::fs::read(path).ok()?, mime))
+    })
+    .await;
+    match picture.ok().flatten() {
+        Some((bytes, mime)) => {
+            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], bytes).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HwmiPageReq {
+    target: Option<String>,
+}
+
+async fn open_hwmi_page(State(ls): State<LauncherState>, Json(req): Json<HwmiPageReq>) -> ActionResult {
+    run("open hwmi page", ls, move |ls| {
+        ensure!(!ls.offline, "离线模式已停用在线链接，请手动复制网址在浏览器打开");
+        let url = hwmi::external_url(req.target.as_deref())?;
+        desktop::open_address(url).context("没有打开浏览器")?;
+        Ok(String::new())
+    })
+    .await
+}
+
+async fn open_hwmi_mods(State(ls): State<LauncherState>) -> ActionResult {
+    run("open hwmi mods", ls, |ls| {
+        let folder = ls.home.join(hwmi::MODS_DIR);
+        std::fs::create_dir_all(&folder).with_context(|| format!("无法创建 {}", folder.display()))?;
+        desktop::show_in_explorer(&folder).context("没有打开文件夹")?;
+        Ok(String::new())
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -869,7 +1019,21 @@ async fn read_whole_request(State(safe): State<bool>, req: Request, next: Next) 
         {
             (StatusCode::BAD_REQUEST, "安全模式仅使用临时副本，请返回正常模式管理存档").into_response()
         }
-        Ok(req) if safe && matches!(req.uri().path(), "/pick-mod" | "/open-mods") => {
+        Ok(req)
+            if safe
+                && matches!(
+                    req.uri().path(),
+                    "/pick-mod"
+                        | "/pick-mod-folder"
+                        | "/open-mods"
+                        | "/pick-hwmi-runtime"
+                        | "/open-hwmi-mods"
+                        | "/import-hwmi-runtime"
+                        | "/remove-hwmi-runtime"
+                        | "/import-hwmi-mod"
+                        | "/delete-hwmi-mod"
+                ) =>
+        {
             (StatusCode::BAD_REQUEST, "安全模式已暂停 Mod，请返回正常模式").into_response()
         }
         Ok(req) => next.run(req).await,
@@ -950,8 +1114,18 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
         .route("/mod-cover", get(mod_cover))
         .route("/open-mods", post(open_mods))
         .route("/pick-mod", post(pick_mod))
+        .route("/pick-mod-folder", post(pick_mod_folder))
         .route("/import-mod", post(import_mod))
         .route("/delete-mod", post(delete_mod))
+        .route("/hwmi", get(hwmi_status).post(enable_hwmi))
+        .route("/pick-hwmi-runtime", post(pick_hwmi_runtime))
+        .route("/import-hwmi-runtime", post(import_hwmi_runtime))
+        .route("/remove-hwmi-runtime", post(remove_hwmi_runtime))
+        .route("/import-hwmi-mod", post(import_hwmi_mod))
+        .route("/delete-hwmi-mod", post(delete_hwmi_mod))
+        .route("/hwmi-cover", get(hwmi_cover))
+        .route("/open-hwmi-mods", post(open_hwmi_mods))
+        .route("/open-hwmi-page", post(open_hwmi_page))
         .route("/checks", get(self_test))
         .route("/repair-plan", get(repair_plan))
         .route("/repair-patch", post(repair))

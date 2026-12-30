@@ -3,9 +3,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod archive;
 mod checks;
 mod config;
 mod desktop;
+mod hwmi;
 mod logging;
 mod mod_zip;
 mod mods;
@@ -197,6 +199,7 @@ fn run() -> Result<()> {
         live_edit: Arc::default(),
         news: Arc::default(),
         offline: args.offline,
+        window: api::WindowControl::default(),
     };
     if args.safe_mode {
         // Never serve a partially settled snapshot.
@@ -327,6 +330,10 @@ fn open_window(state: LauncherState, instance: &str) -> Result<()> {
 
     let mut web_context = wry::WebContext::new(Some(state.home.join("WebView2")));
     let proxy = event_loop.create_proxy();
+    let from_api = proxy.clone();
+    state.window.bind(move |restore| {
+        let _ = from_api.send_event(if restore { WindowCommand::Open } else { WindowCommand::Minimize });
+    });
     let from_page = proxy.clone();
     let webview = wry::WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(format!("http://127.0.0.1:{}/", state.active_port))
@@ -403,7 +410,10 @@ fn open_window(state: LauncherState, instance: &str) -> Result<()> {
                         }
                     }
                 }
-                WindowCommand::Minimize => window.set_minimized(true),
+                WindowCommand::Minimize => {
+                    desktop::clear_fullscreen_mark(window.hwnd());
+                    window.set_minimized(true);
+                }
                 WindowCommand::Taskbar(shown) => {
                     with_taskbar = shown;
                     fill(shown);
@@ -414,6 +424,7 @@ fn open_window(state: LauncherState, instance: &str) -> Result<()> {
                 WindowCommand::AskToExit => ask_page = Some(true),
                 WindowCommand::Asking => answer_due = None,
                 WindowCommand::Hide => {
+                    desktop::clear_fullscreen_mark(window.hwnd());
                     if tray.show(!state.config().knows_tray) {
                         window.set_visible(false);
                         // The page rests until it is seen again.

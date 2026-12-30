@@ -219,12 +219,34 @@ fn check_logs(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn launch_game(home: &Path, cfg: &LauncherConfig, active_port: u16, launch: &Arc<Mutex<Launch>>) -> Result<String> {
+pub fn launch_game(
+    home: &Path,
+    cfg: &LauncherConfig,
+    active_port: u16,
+    launch: &Arc<Mutex<Launch>>,
+    window: &crate::api::WindowControl,
+) -> Result<String> {
     ensure!(lock(launch).waiting_since_ms == 0, "游戏正在启动，请稍等");
     let dir = game_dir(cfg)?;
     let _pins = location::validate(&dir)?;
     check_logs(&dir)?;
     deploy_patch(home, cfg, active_port)?;
+    // Release the borderless-fullscreen launcher surface before arming HWMI so DWM flip queues never collide.
+    let minimized = if crate::hwmi::will_arm(home, cfg) && window.minimize() {
+        std::thread::sleep(Duration::from_millis(180));
+        true
+    } else {
+        false
+    };
+    let loader = match crate::hwmi::arm_loader(home, cfg) {
+        Ok(loader) => loader,
+        Err(e) => {
+            if minimized {
+                window.restore();
+            }
+            return Err(e);
+        }
+    };
     let mut cmd = if steam_manifest(&dir).is_file() {
         // Steam must own the process, otherwise the game restarts itself through Steam.
         let mut c = Command::new("rundll32.exe");
@@ -233,13 +255,27 @@ pub fn launch_game(home: &Path, cfg: &LauncherConfig, active_port: u16, launch: 
     } else {
         Command::new(dir.join(GAME_EXE))
     };
-    cmd.current_dir(&dir).spawn().with_context(|| format!("补丁已安装，但未能从 {} 启动游戏", dir.display()))?;
+    if let Err(e) = cmd.current_dir(&dir).spawn() {
+        if let Some(loader) = loader {
+            loader.abort();
+        }
+        if minimized {
+            window.restore();
+        }
+        return Err(e).with_context(|| format!("补丁已安装，但未能从 {} 启动游戏", dir.display()));
+    }
     let now = now_ms();
     *lock(launch) = Launch { waiting_since_ms: now, started_ms: now, problem: None };
     let launch = launch.clone();
     let home = home.to_owned();
     std::thread::spawn(move || {
-        let problem = wait_for_game(&home, &dir, START_TIMEOUT).err().map(|e| format!("{e:#}"));
+        let result = wait_for_game(&home, &dir, START_TIMEOUT);
+        if result.is_err() {
+            if let Some(loader) = loader {
+                loader.abort();
+            }
+        }
+        let problem = result.err().map(|e| format!("{e:#}"));
         if let Some(p) = &problem {
             tracing::warn!("start: {p}");
         }

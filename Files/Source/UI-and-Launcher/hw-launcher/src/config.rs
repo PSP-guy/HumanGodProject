@@ -22,6 +22,10 @@ pub struct LauncherConfig {
     pub auto_guest_login: bool,
     pub chat_scroll_fix: bool,
     pub bepinex_enabled: bool,
+    /// Optional HWMI (3DMigoto) appearance-mod sidecar toggle.
+    pub hwmi_enabled: bool,
+    /// Only needed when Steam / HorizonWalker.exe runs elevated as Administrator.
+    pub hwmi_require_admin: bool,
     /// Multiplies the chance of an EX result in the gacha; 1 is the original game.
     pub ex_rate: u32,
     pub on_close: OnClose,
@@ -71,6 +75,8 @@ impl Default for LauncherConfig {
             auto_guest_login: true,
             chat_scroll_fix: true,
             bepinex_enabled: false,
+            hwmi_enabled: true,
+            hwmi_require_admin: false,
             ex_rate: 1,
             on_close: OnClose::Ask,
             knows_tray: false,

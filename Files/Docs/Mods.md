@@ -1,8 +1,8 @@
 # Mod 说明书
 
-**装别人的 Mod**：打开 Mod 页，点“导入 Mod”，选择 zip 压缩包，不用解压，导入后自动打开。
+**装别人的 Mod**：打开 Mod 页，点“导入 Mod”选择 `.zip` / `.7z` / `.rar` 压缩包（不用解压），或点“导入文件夹”选择已经解压好的目录，导入后自动打开。如果想装 GameBanana 上的 HWMI 换装 Mod，先点顶部“导入 HWMI”导入一次工具包，之后换装 Mod 同样直接点“导入 Mod”或“导入文件夹”即可。
 
-**给别人自己的 Mod**：右键点 Mod 的文件夹，选“压缩为 ZIP 文件”。文件夹直接压缩、只压缩里面的东西、一个压缩包放几个 Mod 都可以。不能有密码，也不能是 7z 或 rar。名字（`name`）或文件夹名相同就当作同一个 Mod 的新版本：旧的移到 `mods_replaced`，只留最近的一份。发出去之前先删掉自己的备份文件夹。
+**给别人自己的 Mod**：打包成 `.zip`、`.7z` 或 `.rar` 都可以（推荐 `.zip`）。文件夹直接压缩、只压缩里面的东西、一个压缩包放几个 Mod 都可以。不能设置压缩包密码（加密或分卷包请先手动解压后再点“导入文件夹”导入）。名字（`name`）或文件夹名相同就当作同一个 Mod 的新版本：旧的移到 `mods_replaced`，只留最近的一份。发出去之前先删掉自己的备份文件夹。
 
 **自己做 Mod 时**：一个 Mod 就是一个文件夹。把它放进启动器旁边的 `mods` 文件夹（Mod 页面有“打开 Mod 文件夹”按钮），点“重新读取”，再打开开关。Mod 带来的角色、武器、道具和服装只在 Mod 页面里的几个子页加入、领取和修改；启动器原来的页面和一键功能都不会碰它们。游戏自己的文件不会被修改，关掉 Mod 就恢复原样。
 
@@ -120,7 +120,7 @@
 
 `profile` 里能写的：`Age` 年龄、`BirthDay` 生日、`Height` 身高、`ThreeSize` 三围、`Tribe` 种族、`Hometown` 出身、`BgStory` 背景故事（原版约 200 到 400 字）。没写的会显示模板角色的内容，所以不知道的也要写，例如“保密”。
 
-`account` 是她在轻语聊和轻语 Plus 里的账号名，例如 `"account": "My_Hero"`；不写就用 `file`。
+`account` 是她在轻语聊和轻语 Plus 里的账号名，例如 `"account": "Igawa_Asagi"`；不写就用 `file`。
 
 ### 头像与未来结晶
 
@@ -190,10 +190,11 @@ gold: 1000
 5. **升级的节奏**：好感度 1 到 5 级的升级聊天，`points` 用 0、200、600、1200、2000。升级聊天讲关系的变化，中间用 `after` 接一段轻松的日常。
 6. 照片放在开头或转折处，一段最多一张。
 
+`Files/Source/Resources/mod-conversion/as/words.py` 里有阿莎姬的十段，可以照着写。
 
 ## 好感度剧情
 
-想让别的 AI 写剧情，直接用 `Story_Script_Guide.md`：里面有写给你的步骤和一段可以整段复制给 AI 的说明。
+想让别的 AI 写剧情，直接用 `Story_Script_Guide.md`：里面有写给你的步骤和一段可以整段复制给 AI 的说明。原版剧情已经按同样的格式导出在 `Files/Runtime/story_reference/`，可以给 AI 当参考（重新导出用 `mod-conversion/as/inspection/export_story_reference.py`）。
 
 聊完一段聊天以后，可以接一段有画面的剧情：背景、站着的护卫、表情、动作、音乐和选项。放完才发奖励和升级。
 
@@ -256,7 +257,7 @@ music: BGM_Dayoff
 
 **动作**：`Smile_Smiling_001`、`Laugh_BreakUp_003`、`Surprised_Dumbstruck_002`、`Shy_Flushed_Re002`、`Shy_Touched_001`、`Sad_Depressed_005`、`Sulky_Coldly_003`、`Sulky_Coldly_004`、`Upset_Re002`、`Negative_Unsatisfactory_Re007`、`Curious_Stranged_001`、`Greeting_HatTipping_001`、`Temptation_Playful_001`。
 
-上面这些是用潘特里当模板的新角色有的。每位护卫多少有点不同，写了没有的名字，启动器会列出那位护卫有哪些。`Shy_Touched_001` 既是表情也是动作：写一次是表情，写两次就是两个都要。模板角色的笑容如果不够贴合，也可以在模型包里制作自定义表情动画。
+上面这些是用潘特里当模板的新角色有的。每位护卫多少有点不同，写了没有的名字，启动器会列出那位护卫有哪些。`Shy_Touched_001` 既是表情也是动作：写一次是表情，写两次就是两个都要。模板角色的笑容如果太凶，可以给新角色做自己的表情，见 `Model_Conversion_Workflow.md`。
 
 **音乐**：`BGM_Title`、`BGM_Lobby`、`BGM_BadNews`、`BGM_Blueming`、`BGM_Dayoff`、`BGM_Dream`、`BGM_Gangsters`、`BGM_Lost`、`BGM_OfficeLady`、`BGM_PiyoPiyo`、`BGM_Tension`、`BGM_WhatThe`、`BGM_WithMe`、`BGM_WithYou`、`BGM_Character_Select_space`、`BGM_AfterFirstBatte`、`BGM_Introbuilding`、`BGM_Sunday`、`BGM_LoomingDanger`、`BGM_Imhere`、`BGM_NewBeginning`、`BGM_Volatile`、`BGM_Tropicana`、`BGM_SeasideResort`、`BGM_TheDarkKing`、`BGM_RunningOutOfTime`。
 
@@ -273,7 +274,7 @@ music: BGM_Dayoff
 7. **用旁白写身体接触和距离**，不要让护卫自己解说。亲密的场面点到为止，用换背景或者熄灯结束。
 8. **自己念一遍**：一句超过 40 个字就拆开。把名字遮住，如果换谁来说都行，就重写。
 
-现成的例子见 `Files/Source/Resources/hw-mods/samples/new-guard/stories/`。
+现成的例子：阿莎姬的五段剧情，在 `mods/asagi/stories/`。
 
 ## 轻语 Plus 的帖子
 
@@ -367,10 +368,10 @@ likes: 1200
 
 ```json
 "lobby": {
-  "enter":   { "motion": "MyHero_N01_Emotion_Gesture_Greeting_HatTipping_001", "face": "MyHero_Emotion_Facial_Smile_Smiling_001" },
-  "neglect": { "motion": "MyHero_N01_Emotion_Gesture_Upset_Re002", "text": "呼……" },
-  "head0":   { "motion": "MyHero_N01_Emotion_Gesture_Sulky_Coldly_003", "text": "辛苦了。" },
-  "head3":   { "motion": "MyHero_N01_Emotion_Gesture_Smile_Smiling_001", "text": "很棒呢！" }
+  "enter":   { "motion": "Asagi_N01_Emotion_Gesture_Greeting_HatTipping_001", "face": "Asagi_Emotion_Facial_Smile_Smiling_001" },
+  "neglect": { "motion": "Asagi_N01_Emotion_Gesture_Upset_Re002", "text": "呼……" },
+  "head0":   { "motion": "Asagi_N01_Emotion_Gesture_Sulky_Coldly_003", "text": "辛苦了。" },
+  "head3":   { "motion": "Asagi_N01_Emotion_Gesture_Smile_Smiling_001", "text": "很棒呢！" }
 },
 "voices": { "lobbyHeadTouchLevel3": ["my_line"], "lobbyNeglect": ["my_yawn"] }
 ```
@@ -383,7 +384,7 @@ likes: 1200
 | 碰上半身 | `upper0` 到 `upper5` | `lobbyUpperBodyTouch1` 到 `5` |
 | 碰下半身 | `lower0` 到 `lower5` | `lobbyLowerBodyTouch1` 到 `5` |
 
-- 动作可以直接写新角色前缀的名字（如 `MyHero_N01_Emotion_Gesture_*`、`MyHero_Emotion_Facial_*`），也可以写模型文件里自定义的新动作名；`hw-mods` 会自动对上模板角色对应槽位（写模板原名或借用其他原版角色动作同样兼容）。
+- 动作可以直接写新角色前缀的名字（如 `Asagi_N01_Emotion_Gesture_*`、`Asagi_Emotion_Facial_*`），也可以写模型文件里自定义的新动作名；`hw-mods` 会自动对上模板角色对应槽位（写模板原名或借用其他原版角色动作同样兼容）。
 - **一个部位要有 `text` 才点得动。** 某一级没写 `text`，就用低一级的；从 0 级起一句都没写，这个部位就没有反应。`enter` 和 `neglect` 没写 `text` 时，字幕从 `greetings` 里取。
 - 动作和表情没写的，保持模板角色的样子。写错场合或动作名时，启动器会说明是哪一个。
 - 字幕要和声音一致，所以每一级只放一个声音。
@@ -434,7 +435,7 @@ likes: 1200
 - `hits` 是伤害之前的每一刀什么时候打中：`[ 0.47, 0.9 ]`。目标每次都会有受击动作，不算伤害。最后一刀由带伤害的零件负责，不用写进来。
 - `hit_effect` 是 `hits` 每次命中时在敌人身上放的特效，写模型文件里预制体的名字。不写就用模板招式的。也可以写一串名字：每一击按顺序换下一个，用完从头再来，连击看起来就不会每刀一样。
 - 造成伤害时的特效写在角色上，和 `moves` 并列：`"damage_effect": "MyHit", "critical_effect": "MyCritical"`。敌人真正掉血的那一刻才放，暴击时放后一个；被闪避时不放，流血之类的持续伤害也不放。只写前一个，暴击也用它。
-- `runner` 用在支援友军的招式上：`{ "prefab": "MyRunner", "at": 0.5 }`。角色站在原地不动，到 `at` 秒时，友军刚打中几个敌人，就从她身上朝每个敌人各放出一个，不管多远。镜头先只拍她，分身冲出去后移到离她最近的那个敌人和他 4 米内的其他人，不会为了装下全场而拉远。这时支援只伤害被友军打中的敌人，一个不漏，别人也不会受伤；技能自己的范围要写得够大。预制体里要有 `Way/Runner/Body/Upright` 这几层，`Runner` 沿 z 从 0 走到 1，`version.dll` 会把这段路拉到敌人的距离。
+- `runner` 用在支援友军的招式上：`{ "prefab": "MyRunner", "at": 0.5 }`。角色站在原地不动，到 `at` 秒时，友军刚打中几个敌人，就从她身上朝每个敌人各放出一个，不管多远。镜头先只拍她，分身冲出去后移到离她最近的那个敌人和他 4 米内的其他人，不会为了装下全场而拉远。这时支援只伤害被友军打中的敌人，一个不漏，别人也不会受伤；技能自己的范围要写得够大。预制体里要有 `Way/Runner/Body/Upright` 这几层，`Runner` 沿 z 从 0 走到 1，`version.dll` 会把这段路拉到敌人的距离。做法见 `Resources/mod-conversion/uni/Assets/Editor/Show.cs` 的 `Support`。
 - 会瞬移的招式，要在它的技能里写 `"set": { "IsUseSkillCutSceneBG": false }`。这一项打开时，游戏出招期间会把地图换成一小块舞台，招式结束再换回来；人已经到了别处，周围的景色就会突然变样。
 - 带 `camera` 的招式反过来，要写 `true`。这一项同时管三件事：换小舞台、隐藏血条和回合栏、右上角出现“跳过”。镜头切回俯视时地图会一起还原，所以不会看到景色变样。
 - 新招式做完，手动和自动战斗都要各打一场。自动战斗时游戏会先替每个技能算一遍效果，技能表里照抄来的某一项不合适，战斗就会停住不动。
@@ -482,7 +483,7 @@ likes: 1200
 
 - **网格**：带骨骼的网格要和模板角色的部分同名（例如 `Body`、`Hair`、`Face`），骨骼也用模板角色的名字。骨骼的位置可以不同，会按文件里的来。模板角色没有的骨骼会加进去。
 - **材质**：网格带材质时，材质、贴图和着色器都用文件里的；一个网格可以分成几块，每块一个材质。不带材质就用模板角色的。实心的材质把绘制顺序（Render Queue）设成 2000：大厅会把没有深度的东西当成背景弄模糊。
-- **动作**：用新角色前缀命名即可自动代替模板角色的对应动作（例如 `MyHero_N01_Battle_Locomotion_Idle` 自动匹配模板的 `Pantheri_N01_Battle_Locomotion_Idle`，表情动作 `MyHero_Emotion_Facial_*` 同理；旧版直接写模板原名仍兼容）。没有写事件的动作会沿用原来的脚步声等，时间按长度换算。
+- **动作**：用新角色前缀命名即可自动代替模板角色的对应动作（例如 `Asagi_N01_Battle_Locomotion_Idle` 自动匹配模板的 `Pantheri_N01_Battle_Locomotion_Idle`，表情动作 `Asagi_Emotion_Facial_*` 同理；旧版直接写模板原名仍兼容）。没有写事件的动作会沿用原来的脚步声等，时间按长度换算。
 - 贴着旧网格的布料模拟会关掉，骨骼上的保留。
 
 打包用的脚本，放在 Unity 项目的 `Assets/Editor` 里，从菜单 `Mod/打包` 运行，结果在项目的 `out` 文件夹：

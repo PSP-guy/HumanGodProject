@@ -506,6 +506,7 @@ impl Timing<'_> {
             next.extend(listed(&things.get(track)?, "m_Children").iter().filter_map(|t| inside(Some(t))).rev());
             self.track(things, track)?;
         }
+        prune_empty_voice_groups(things, asset)?;
         Ok(())
     }
 
@@ -658,6 +659,82 @@ impl Timing<'_> {
         })?;
         Ok(new)
     }
+}
+
+/// Plans which `Sound` child tracks to keep and any `Skill_Voice{N}` renumbering.
+///
+/// At runtime `CharacterManager` collects `Sound`'s children named `Skill_Voice1`, `Skill_Voice2`,
+/// ... and randomly mutes all but one on each cast; keeping an empty `Skill_Voice*` group causes
+/// the move to go silent whenever that empty group is chosen.
+fn plan_sound_children(children: &[(i64, Option<&str>, bool)]) -> Vec<(i64, Option<String>)> {
+    let mut out = Vec::with_capacity(children.len());
+    let mut next_voice = 1usize;
+    for &(id, name, has_clips) in children {
+        let is_skill_voice = name
+            .and_then(|n| n.strip_prefix("Skill_Voice"))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+        if !is_skill_voice {
+            out.push((id, None));
+            continue;
+        }
+        if has_clips {
+            let desired = format!("Skill_Voice{next_voice}");
+            let rename = (name != Some(desired.as_str())).then_some(desired);
+            next_voice += 1;
+            out.push((id, rename));
+        }
+    }
+    out
+}
+
+fn has_any_clip(things: &Things, track: i64) -> Result<bool> {
+    let mut stack = vec![track];
+    while let Some(id) = stack.pop() {
+        let val = things.get(id)?;
+        if !listed(&val, "m_Clips").is_empty() {
+            return Ok(true);
+        }
+        stack.extend(listed(&val, "m_Children").iter().filter_map(|t| inside(Some(t))));
+    }
+    Ok(false)
+}
+
+fn prune_empty_voice_groups(things: &mut Things, timeline_asset: i64) -> Result<()> {
+    let root_tracks: Vec<i64> =
+        listed(&things.get(timeline_asset)?, "m_Tracks").iter().filter_map(|t| inside(Some(t))).collect();
+    for root in root_tracks {
+        if things.get(root)?.get("m_Name").and_then(Value::text) != Some("Sound") {
+            continue;
+        }
+        let child_ids: Vec<i64> =
+            listed(&things.get(root)?, "m_Children").iter().filter_map(|t| inside(Some(t))).collect();
+        let mut meta = Vec::with_capacity(child_ids.len());
+        for &cid in &child_ids {
+            let name = things.get(cid)?.get("m_Name").and_then(Value::text).map(str::to_string);
+            let has_clips = has_any_clip(things, cid)?;
+            meta.push((cid, name, has_clips));
+        }
+        let borrowed: Vec<(i64, Option<&str>, bool)> =
+            meta.iter().map(|(id, name, has)| (*id, name.as_deref(), *has)).collect();
+        let plan = plan_sound_children(&borrowed);
+        let removed = plan.len() != child_ids.len();
+        for (id, rename) in &plan {
+            if let Some(desired) = rename {
+                things.change(*id, |track| {
+                    track.field("m_Name")?.set_text(desired);
+                    Ok(())
+                })?;
+            }
+        }
+        if removed {
+            let kept: BTreeSet<i64> = plan.into_iter().map(|(id, _)| id).collect();
+            things.change(root, |sound| {
+                sound.field("m_Children")?.list()?.retain(|p| inside(Some(p)).is_some_and(|id| kept.contains(&id)));
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes a cloned template clip's blend in/out so a replacement movement cannot fade back to the
@@ -1107,5 +1184,24 @@ mod tests {
         clear_blends(&mut clip).unwrap();
         let now: Vec<f64> = names.iter().map(|n| super::number(&clip, n).unwrap()).collect();
         assert_eq!(now, [-1.0, -1.0]);
+    }
+
+    #[test]
+    fn prunes_empty_skill_voice_groups_and_renumbers_remaining() {
+        let children = vec![
+            (10, Some("SFX"), true),
+            (11, Some("Skill_Voice1"), false),
+            (12, Some("Skill_Voice2"), true),
+            (13, Some("Skill_Voice3"), false),
+            (14, Some("Skill_Voice4"), true),
+        ];
+        assert_eq!(
+            plan_sound_children(&children),
+            vec![
+                (10, None),
+                (12, Some("Skill_Voice1".into())),
+                (14, Some("Skill_Voice2".into())),
+            ]
+        );
     }
 }

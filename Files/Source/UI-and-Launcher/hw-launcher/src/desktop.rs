@@ -57,6 +57,18 @@ pub fn bring_to_front(window: isize) {
     let _ = unsafe { SetForegroundWindow(HWND(window as _)) };
 }
 
+/// Releases the taskbar fullscreen state before minimizing or hiding, so the launcher does not compete with a fullscreen game swapchain.
+pub fn clear_fullscreen_mark(window: isize) {
+    let window = HWND(window as _);
+    // SAFETY: plain COM call on the UI thread; failure is harmless.
+    unsafe {
+        if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+            let _ = taskbar.HrInit();
+            let _ = taskbar.MarkFullscreenWindow(window, false);
+        }
+    }
+}
+
 /// Lets the window fill its screen. It covers the taskbar, unless `with_taskbar`: Windows shows it again as soon as the
 /// window leaves its place free, and one that hides by itself comes up when the last line of the screen is free.
 pub fn fill_screen(window: isize, with_taskbar: bool) {
@@ -88,6 +100,8 @@ pub enum Pick<'a> {
     Folder,
     OpenSave,
     OpenMod,
+    OpenModFolder,
+    OpenHwmiRuntime,
     /// With the suggested name.
     StoreSave(&'a str),
 }
@@ -117,8 +131,22 @@ unsafe fn show_dialog(what: Pick) -> windows::core::Result<Option<PathBuf>> {
         }
         Pick::OpenSave => dialog.SetFileTypes(&filter)?,
         Pick::OpenMod => {
-            dialog.SetTitle(w!("选择 Mod 的压缩包"))?;
-            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Mod 压缩包"), pszSpec: w!("*.zip") }])?;
+            dialog.SetTitle(w!("选择 Mod 或 HWMI 压缩包"))?;
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: w!("Mod 压缩包 (*.zip;*.7z;*.rar)"),
+                pszSpec: w!("*.zip;*.7z;*.rar"),
+            }])?;
+        }
+        Pick::OpenModFolder => {
+            options |= FOS_PICKFOLDERS;
+            dialog.SetTitle(w!("选择已解压的 Mod 或 HWMI 文件夹"))?;
+        }
+        Pick::OpenHwmiRuntime => {
+            dialog.SetTitle(w!("选择 HWMI 换装工具压缩包（.zip / .7z / .rar）"))?;
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: w!("HWMI 工具压缩包 (*.zip;*.7z;*.rar)"),
+                pszSpec: w!("*.zip;*.7z;*.rar"),
+            }])?;
         }
         Pick::StoreSave(name) => {
             dialog.SetFileTypes(&filter)?;

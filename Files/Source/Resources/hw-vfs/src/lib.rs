@@ -26,7 +26,7 @@ mod tests {
         fs::create_dir_all(patch.join("hero_icons")).unwrap();
 
         fs::write(src.join("hero_icons/clara.webp"), b"WEBP_BASE_CLARA").unwrap();
-        fs::write(src.join("hero_icons/sample.webp"), b"WEBP_BASE_SAMPLE").unwrap();
+        fs::write(src.join("hero_icons/asagi.webp"), b"WEBP_BASE_ASAGI").unwrap();
         fs::write(patch.join("hero_icons/clara.webp"), b"WEBP_PATCHED_CLARA").unwrap();
 
         let pak_path = tmp.join("assets.pak");
@@ -42,9 +42,9 @@ mod tests {
         assert_eq!(mime, "image/webp");
 
         // 2) Unpatched asset served zero-copy directly from mmap
-        let (bytes2, mime2) = vfs.get("hero_icons/sample.png").unwrap();
+        let (bytes2, mime2) = vfs.get("hero_icons/asagi.png").unwrap();
         assert!(matches!(bytes2, AssetBytes::Borrowed(_)));
-        assert_eq!(bytes2.as_ref(), b"WEBP_BASE_SAMPLE");
+        assert_eq!(bytes2.as_ref(), b"WEBP_BASE_ASAGI");
         assert_eq!(mime2, "image/webp");
 
         // 3) Path traversal rejected
