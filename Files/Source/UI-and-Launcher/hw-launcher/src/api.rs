@@ -743,6 +743,15 @@ async fn import_mod(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>)
 }
 
 #[derive(Deserialize)]
+struct ModIdReq {
+    id: String,
+}
+
+async fn delete_mod(State(ls): State<LauncherState>, Json(req): Json<ModIdReq>) -> ActionResult {
+    change("delete mod", ls, move |ls| mods::delete(ls, &req.id)).await
+}
+
+#[derive(Deserialize)]
 struct CoverReq {
     id: String,
 }
@@ -928,6 +937,7 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
         .route("/open-mods", post(open_mods))
         .route("/pick-mod", post(pick_mod))
         .route("/import-mod", post(import_mod))
+        .route("/delete-mod", post(delete_mod))
         .route("/checks", get(self_test))
         .route("/repair-plan", get(repair_plan))
         .route("/repair-patch", post(repair))

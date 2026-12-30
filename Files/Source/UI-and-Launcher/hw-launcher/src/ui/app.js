@@ -656,8 +656,8 @@ pages.mods = {
     if (!status || !$("mod-lock")) return;
     if (this.locked !== locked() || !$("mod-lock").childElementCount) {
       this.locked = locked();
-      $("mod-lock").replaceChildren(lockNotice("导入和开关 Mod"));
-      this.draw();
+      $("mod-lock").replaceChildren(lockNotice("导入、开关和删除 Mod"));
+      if (this.data) this.draw();
     }
   },
   /** Making the files of the mods takes a while, in which nothing can be pressed. */
@@ -670,13 +670,53 @@ pages.mods = {
   },
   /** Lets the player choose a zip, and puts what is in it to use. */
   async import() {
-    if (this.busy) return null;
+    if (this.busy || this.asking) return null;
     if (locked()) throw new Error("游戏正在运行，请先退出游戏再导入 Mod");
     const { path } = await call("pick-mod", {});
     if (!path) return null;
     this.busy = true;
     this.wait(true);
     try { return await this.change("import-mod", { path }); } finally { this.busy = false; this.wait(false); }
+  },
+  /** Confirms and permanently deletes a mod folder from the library. */
+  async remove(m) {
+    if (this.busy || this.asking) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再删除 Mod", true);
+    this.asking = true;
+    let yes = false;
+    try {
+      let inSave = null;
+      if (status?.save?.has_mods) {
+        try {
+          inSave = (await call("mods-in-save")).find((x) => x.id === m.id) ?? null;
+        } catch { /* Proceed with confirmation even if the hint query fails. */ }
+      }
+      const body = [
+        el("p", {}, `将彻底删除文件夹 mods\\${m.id}，删除后无法从启动器找回。`),
+        m.is_on && el("p.lead", { style: "margin:.5rem 0 0" }, "该 Mod 当前已打开，删除时会先停用。"),
+        inSave && el("div.notice", { style: "margin:.8rem 0 0" },
+          el("b", {}, `当前存档里有这个 Mod 的东西（${inSave.things.join("、")}）`),
+          el("p", {}, el("small", {}, "它们会先安全收起来，不会丢失进度；以后重新导入同一个 Mod 并打开就会恢复原样。"))),
+        !inSave && el("p.lead", { style: "margin:.5rem 0 0" }, "如果存档里有这个 Mod 的角色或物品，它们会先安全收起来，以后重新导入同一个 Mod 并打开就会恢复。"),
+      ].filter(Boolean);
+      yes = await ask(`删除 Mod「${m.name}」？`, body, "删除", { danger: true });
+    } finally {
+      this.asking = false;
+    }
+    if (!yes || this.busy) return;
+    if (locked()) return toast("游戏正在运行，请先退出游戏再删除 Mod", true);
+    this.busy = true;
+    this.wait(true);
+    try {
+      const done = await this.change("delete-mod", { id: m.id });
+      toast(done?.message);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      this.busy = false;
+      this.wait(false);
+      refresh();
+    }
   },
   /** Turns on exactly these, in this order. */
   enable(ids) { return this.change("mods", { enabled: ids }); },
@@ -708,11 +748,13 @@ pages.mods = {
       const by = [m.version && `版本 ${m.version}`, m.author && `作者 ${m.author}`].filter(Boolean).join(" · ");
       const toggle = el("input", { id: "mod-" + m.id, type: "checkbox", role: "switch", checked: m.is_on, disabled: locked() || (!m.is_on && Boolean(m.problem)), "aria-label": `使用 ${m.name}`,
         onchange: act(() => this.enable(m.is_on ? on.filter((id) => id !== m.id) : [...on, m.id])) });
+      const remove = el("button.danger.small", { id: "mod-delete-" + m.id, type: "button", title: `删除 ${m.name}`, "aria-label": `删除 ${m.name}`,
+        disabled: locked(), onclick: () => this.remove(m) }, "删除");
       return el("div.mod" + (m.is_on && !m.problem ? ".now" : ""), {}, el("div.cover", {}, cover),
         el("div", {}, el("b", {}, m.name), by && el("small", {}, by), m.description && el("p", {}, m.description),
           m.content.length > 0 && el("div.facts", {}, m.content.map((text) => el("small", {}, text))),
           m.problem && el("p.bad-text", {}, `不能用：${m.problem}`), m.notes.map((note) => el("p.note", {}, note))),
-        el("div.buttons", {}, m.is_on && on.length > 1 && [move(m, -1), move(m, 1)], el("label.switch", {}, toggle)));
+        el("div.buttons", {}, m.is_on && on.length > 1 && [move(m, -1), move(m, 1)], el("label.switch", {}, toggle), remove));
     };
     $("mod-list").replaceChildren(...[
       problem && el("p.notice.bad", {}, `所有 Mod 都没有生效：${problem}`),

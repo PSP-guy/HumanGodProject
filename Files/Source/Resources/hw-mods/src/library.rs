@@ -107,11 +107,24 @@ impl Library {
 
     /// Only discard generated caches once the new selection has committed.
     pub fn finish_import(&self, current: &Path) {
+        self.prune_cache(Some(current));
+    }
+
+    /// Discards generated caches when no mods remain enabled.
+    pub fn clear_cache(&self) {
+        self.prune_cache(None);
+    }
+
+    fn prune_cache(&self, keep: Option<&Path>) {
         for e in fs::read_dir(&self.cache).into_iter().flatten().flatten() {
             let path = e.path();
             let generated =
                 e.file_name().to_str().is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()));
-            if generated && path != current && e.file_type().is_ok_and(|t| t.is_dir()) && path.join(MADE).is_file() {
+            if generated
+                && keep != Some(path.as_path())
+                && e.file_type().is_ok_and(|t| t.is_dir())
+                && path.join(MADE).is_file()
+            {
                 if let Err(e) = fs::remove_dir_all(&path) {
                     tracing::warn!("cannot delete old files of mods: {e}");
                 }
@@ -254,4 +267,34 @@ fn collect(folder: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_cache_removes_only_generated_folders_with_made_marker() {
+        let root = std::env::temp_dir().join(format!("hw-mods-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = root.join("mods_cache");
+        let generated = cache.join("0123456789abcdef0123456789abcdef");
+        let without_marker = cache.join("fedcba9876543210fedcba9876543210");
+        let custom = cache.join("user_notes");
+        fs::create_dir_all(&generated).unwrap();
+        fs::write(generated.join(MADE), "{}").unwrap();
+        fs::create_dir_all(&without_marker).unwrap();
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(custom.join(MADE), "{}").unwrap();
+        fs::write(cache.join(SEEN), "{}").unwrap();
+
+        let library = Library::new(root.join("mods"), cache.clone());
+        library.clear_cache();
+
+        assert!(!generated.exists());
+        assert!(without_marker.is_dir());
+        assert!(custom.join(MADE).is_file());
+        assert!(cache.join(SEEN).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
 }
