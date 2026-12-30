@@ -19,6 +19,7 @@ mod report;
 mod safe_mode;
 mod saves;
 mod tray;
+mod update;
 
 use std::fs;
 use std::net::TcpListener;
@@ -198,6 +199,7 @@ fn run() -> Result<()> {
         busy: Arc::default(),
         live_edit: Arc::default(),
         news: Arc::default(),
+        update: Arc::default(),
         offline: args.offline,
         window: api::WindowControl::default(),
     };

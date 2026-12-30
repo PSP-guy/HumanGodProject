@@ -27,6 +27,11 @@ MANIFEST = "release.json"
 ASSET_SET = "5356e96824886d257db74d57195ca3691b931abe2ffcdb20db08ccd6df1329c0"
 README = r"""地平线行者 启动器
 
+免费声明
+本工具完全免费开源。如果你是花钱买来的，说明你被骗了，请立刻去退款。
+官方开源地址：https://github.com/PSP-guy/HumanGodProject
+交流反馈 QQ 群：214282545（遇到 Bug 请在启动器导出错误日志发给群里的阿爆）
+
 首次运行
 1. 准备已经安装的 Steam 游戏和 WebView2。离线检查和升级本身不需要联网。
 2. 将整个压缩包解压到新的可写目录，例如 D:\HW-New。请保留原压缩包。

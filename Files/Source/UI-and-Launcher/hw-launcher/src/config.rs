@@ -29,6 +29,8 @@ pub struct LauncherConfig {
     /// Multiplies the chance of an EX result in the gacha; 1 is the original game.
     pub ex_rate: u32,
     pub on_close: OnClose,
+    /// Automatically check GitHub Releases for a newer launcher build on startup.
+    pub check_updates_on_startup: bool,
     /// The player has once been told where the launcher goes when it is hidden.
     pub knows_tray: bool,
 }
@@ -79,6 +81,7 @@ impl Default for LauncherConfig {
             hwmi_require_admin: false,
             ex_rate: 1,
             on_close: OnClose::Ask,
+            check_updates_on_startup: true,
             knows_tray: false,
         }
     }

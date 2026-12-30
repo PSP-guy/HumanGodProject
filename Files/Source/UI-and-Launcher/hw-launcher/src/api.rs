@@ -32,6 +32,7 @@ use crate::mods::{InSave, ModList, Mods};
 use crate::news::News;
 use crate::pipe_diag::DiagLogBuffer;
 use crate::process::{lock, Launch};
+use crate::update::{UpdateChecker, UpdateInfo};
 use crate::{checks, hwmi, mods, news, process, report, saves};
 use hw_mods::Progress;
 
@@ -91,6 +92,7 @@ pub struct LauncherState {
     pub busy: Arc<tokio::sync::Mutex<()>>,
     pub live_edit: Arc<Mutex<LiveEdit>>,
     pub news: Arc<News>,
+    pub update: Arc<UpdateChecker>,
     pub offline: bool,
     pub mods: Arc<Mods>,
     pub safe: Option<Arc<crate::safe_mode::Session>>,
@@ -167,6 +169,7 @@ enum GameState {
 #[derive(Serialize)]
 struct Status {
     safe_mode: bool,
+    offline: bool,
     version: String,
     port: u16,
     pak_entries: usize,
@@ -211,6 +214,7 @@ fn read_status(ls: &LauncherState) -> Status {
     };
     Status {
         safe_mode: ls.safe.is_some(),
+        offline: ls.offline,
         version: env!("CARGO_PKG_VERSION").into(),
         port: ls.active_port,
         pak_entries: ls.server_state.vfs.pak_entry_count(),
@@ -996,6 +1000,30 @@ async fn open_news(State(ls): State<LauncherState>, Json(req): Json<NewsReq>) ->
     .await
 }
 
+async fn show_update(State(ls): State<LauncherState>) -> Result<Json<UpdateInfo>, Refusal> {
+    read(move || Ok(ls.update.check(ls.offline, false))).await
+}
+
+async fn check_update(State(ls): State<LauncherState>) -> Result<Json<UpdateInfo>, Refusal> {
+    read(move || Ok(ls.update.check(ls.offline, true))).await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ProjectPageReq {
+    target: Option<String>,
+}
+
+async fn open_project_page(State(ls): State<LauncherState>, Json(req): Json<ProjectPageReq>) -> ActionResult {
+    run("open project page", ls, move |ls| {
+        ensure!(!ls.offline, "离线模式已停用在线链接，请手动复制网址在浏览器打开");
+        let url = ls.update.project_url(req.target.as_deref())?;
+        desktop::open_address(&url).context("没有打开浏览器")?;
+        Ok(String::new())
+    })
+    .await
+}
+
 /// An answer before the whole question has arrived would cut the connection, and the page would see no answer at all.
 async fn read_whole_request(State(safe): State<bool>, req: Request, next: Next) -> Response {
     match buffered(req).await {
@@ -1134,6 +1162,9 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
         .route("/open-saves", post(open_saves))
         .route("/news", get(show_news))
         .route("/open-news", post(open_news))
+        .route("/update", get(show_update))
+        .route("/check-update", post(check_update))
+        .route("/open-project-page", post(open_project_page))
         .merge(with_tables)
         .layer(middleware::from_fn_with_state(ls.safe.is_some(), read_whole_request))
         .with_state(ls);

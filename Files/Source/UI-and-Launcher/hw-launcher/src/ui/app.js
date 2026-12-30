@@ -386,6 +386,113 @@ async function patchAction(operation) {
 
 const removePatch = (tag) => button(tag, "移除补丁，还原游戏", () => patchAction("uninstall-patch"), { disabled: locked() || !status.patch_installed });
 
+const PROJECT_REPO_URL = "https://github.com/PSP-guy/HumanGodProject";
+const PROJECT_RELEASES_URL = "https://github.com/PSP-guy/HumanGodProject/releases";
+const PROJECT_QQ_GROUP = "214282545";
+
+let updateInfo = null;
+let updateChecking = false;
+let updateDismissed = false;
+
+const openProjectPage = (target = "repo") =>
+  call("open-project-page", { target }).catch((e) => toast(e.message, true));
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制 ${label}：${text}`);
+  } catch {
+    toast(`未能自动复制，请手动复制 ${label}：${text}`, true);
+  }
+}
+
+function renderUpdatePill() {
+  const bar = $("bar");
+  if (!bar) return;
+  const existing = $("update-pill");
+  if (updateInfo?.state === "update_available") {
+    const pill = existing ?? el("button", {
+      id: "update-pill",
+      type: "button",
+      title: "点击查看 GitHub 新版本说明并下载",
+      onclick: () => showUpdateDialog(),
+    });
+    pill.textContent = `发现新版本 v${updateInfo.latest}`;
+    if (!existing) bar.prepend(pill);
+  } else {
+    existing?.remove();
+  }
+}
+
+function renderHomeUpdate() {
+  const box = $("home-update");
+  if (!box) return;
+  if (updateInfo?.state !== "update_available" || updateDismissed) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren(
+    el("div", {},
+      el("b", {}, `发现新版本 v${updateInfo.latest}`),
+      el("small", {}, `当前 v${updateInfo.current}${updateInfo.published_at ? ` · ${updateInfo.published_at}` : ""}`)),
+    el("div.buttons", {},
+      el("button.go.small", { type: "button", onclick: () => openProjectPage("latest") }, "前往下载"),
+      el("button.plain.small", { type: "button", onclick: () => showUpdateDialog() }, "更新说明"),
+      el("button.link", {
+        type: "button", title: "本次不再提醒", "aria-label": "关闭提醒",
+        onclick: () => { updateDismissed = true; renderHomeUpdate(); },
+      }, "×")));
+}
+
+async function showUpdateDialog(info = updateInfo) {
+  if (!info || info.state !== "update_available") return;
+  const url = info.url || PROJECT_RELEASES_URL;
+  const body = [
+    el("p", {}, `当前版本：v${info.current} → GitHub 最新版本：`, el("b", { style: "color:var(--accent)" }, `v${info.latest}`)),
+    info.published_at && el("p.lead", { style: "margin:.2rem 0 .6rem" }, `发布日期：${info.published_at}`),
+    info.notes && el("pre.update-notes", {}, info.notes),
+    el("p.lead", { style: "margin:.7rem 0 0" }, "提示：升级时请保留旧文件夹，把新版解压到空目录后按说明迁移存档与 Mod，原进度不会丢失。"),
+    el("div.buttons", { style: "margin-top:.6rem" },
+      el("button.plain.small", { type: "button", onclick: () => copyText(url, "下载链接") }, "复制发布页链接")),
+  ].filter(Boolean);
+  const chosen = await choose(info.title || `发现新版本 v${info.latest}`, body, [["前往 GitHub 下载", "go"]]);
+  if (chosen === 0) openProjectPage("latest");
+}
+
+async function checkUpdates(force = false, silent = false) {
+  if (updateChecking) return updateInfo;
+  updateChecking = true;
+  if (force) updateDismissed = false;
+  pages.launcher?.drawUpdate?.();
+  try {
+    updateInfo = await (force ? call("check-update", {}) : call("update"));
+    if (!silent) {
+      if (updateInfo.state === "update_available") toast(`发现新版本 v${updateInfo.latest}，可在下方或顶部点开下载`);
+      else if (updateInfo.state === "up_to_date") toast(`当前已是最新版本（v${updateInfo.current}）`);
+      else if (updateInfo.state === "offline") toast(updateInfo.message);
+      else toast(updateInfo.message || "检查更新失败", true);
+    }
+    return updateInfo;
+  } catch (e) {
+    updateInfo = {
+      state: "error",
+      current: status?.version ?? "",
+      latest: null,
+      url: PROJECT_RELEASES_URL,
+      message: e.message || "检查更新失败",
+    };
+    if (!silent) toast(updateInfo.message, true);
+    return updateInfo;
+  } finally {
+    updateChecking = false;
+    renderUpdatePill();
+    renderHomeUpdate();
+    pages.launcher?.drawUpdate?.();
+  }
+}
+
 // ---- pages ----
 
 const pages = {};
@@ -398,12 +505,31 @@ pages.home = {
       button("entry", "选择游戏位置", chooseGame, { disabled: locked() }), modeButton("entry"), removePatch("entry"),
       button("entry", "导出错误日志", exportLog), button("entry", "启动器设置", () => go("launcher"))] : [], ".more-round");
     const guest = el("img.guest", { src: "/assets/live_event_banners/Hongpamang.png", alt: "", onerror: () => guest.remove() });
+    const speech = el("div.guest-speech", { id: "home-disclaimer" },
+      el("div.home-disclaimer-warn", {},
+        el("span.disclaimer-badge", {}, "免费声明"),
+        "本工具完全免费开源。如果你花钱买了这个工具，你被骗了，请立刻去退款！"),
+      el("div.home-disclaimer-meta", {},
+        el("span", {}, "GitHub：",
+          el("button.inline-link", {
+            type: "button", title: PROJECT_REPO_URL,
+            onclick: () => openProjectPage("repo"),
+          }, "PSP-guy/HumanGodProject"),
+          " ",
+          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_REPO_URL, "GitHub 链接") }, "复制")),
+        el("span", {}, `QQ 群：${PROJECT_QQ_GROUP} `,
+          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_QQ_GROUP, "QQ 群号") }, "复制")),
+        el("span", {}, "出 Bug 请点 ",
+          el("button.inline-link", { type: "button", onclick: () => exportLog().then((d) => toast(d?.message)).catch((e) => toast(e.message, true)) }, "导出错误日志"),
+          " 发给 ", el("b", {}, "阿爆"))),
+      el("div.home-update", { id: "home-update", hidden: true }));
     page.append(el("div.home", {},
-      guest,
+      el("div.guest-stage", {}, speech, guest),
       el("div", { id: "home-text" }),
       el("aside", {}, !status?.safe_mode && side("save", "备份当前存档", backupNow), side("folder", "打开存档文件夹", () => call("open-saves", {})), side("help", "检查与修复", () => go("help"))),
       el("div.news", { id: "home-news" }),
       el("div.launch", {}, el("div", {}, el("div", { id: "home-button" }), more), el("div.pill", { id: "home-option" }))));
+    renderHomeUpdate();
     this.shown = null;
     this.refresh();
   },
@@ -2288,13 +2414,44 @@ pages.launcher = {
       toggle("chat_scroll_fix", "修复聊天滚动", "修正轻语聊天里消息显示不全的问题。"),
       el("h3.divider", {}, "窗口"),
       el("div.row", {}, el("div", {}, "点关闭按钮时", el("small", {}, "缩小到托盘后，启动器在时钟旁边继续运行，游戏不会断线。")), configBox("on_close", ON_CLOSE)),
+      el("h3.divider", {}, "版本与更新"),
+      toggle("check_updates_on_startup", "启动时自动检查更新", "打开启动器时检查 GitHub 是否有新版本。只读取公开版本信息，不发送任何个人数据。"),
+      el("div.row", { id: "update-row" }),
       el("h3.divider", {}, "高级"),
       ...(status.safe_mode ? [el("p.lead", {}, "安全模式暂停 BepInEx 和 HWMI，下次正常启动游戏时恢复原设置。")]
         : [
           toggle("bepinex_enabled", "启用 BepInEx", "只有另外装了第三方插件才需要，一般不用开。"),
           toggle("hwmi_require_admin", "HWMI 以管理员权限运行", "一般不用开。只有当你平时用管理员身份运行 Steam 或游戏时才需要打开。"),
-        ]),
-      el("p.lead", { style: "margin-top:1rem" }, `启动器版本 ${status.version}`));
+        ]));
+    this.drawUpdate();
+  },
+  drawUpdate() {
+    const row = $("update-row");
+    if (!row || !status) return;
+    let detail = status.offline ? "当前为离线模式，已停用在线更新检查。" : "点击右侧按钮检查 GitHub 最新版本。";
+    let tone = "";
+    if (updateChecking) {
+      detail = "正在连接 GitHub 检查最新版本…";
+    } else if (updateInfo) {
+      detail = updateInfo.message;
+      if (updateInfo.state === "update_available") tone = ".note";
+      else if (updateInfo.state === "up_to_date") tone = ".good";
+      else if (updateInfo.state === "error") tone = ".bad-text";
+    }
+    row.replaceChildren(
+      el("div", {}, `当前版本 v${status.version}`, el("small" + tone, { id: "update-status-text" }, detail)),
+      el("div.buttons", {},
+        updateInfo?.state === "update_available" && el("button.go.small", { type: "button", onclick: () => showUpdateDialog() }, `查看 v${updateInfo.latest}`),
+        el("button.plain.small", {
+          id: "check-update-btn",
+          type: "button",
+          disabled: updateChecking,
+          onclick: () => checkUpdates(true, false),
+        }, updateChecking ? "检查中…" : "检查更新"),
+        el("button.plain.small", {
+          type: "button",
+          onclick: () => openProjectPage("releases"),
+        }, "GitHub 发布页")));
   },
 };
 
@@ -2622,6 +2779,9 @@ async function begin() {
   await refresh();
   $("notices").replaceChildren(...(status?.notices ?? []).map((text) => el("p.notice", {}, text)));
   await go("home");
+  if (status && !status.offline && status.config?.check_updates_on_startup !== false) {
+    checkUpdates(false, true);
+  }
   // One question at a time, so a slow answer never piles up.
   for (;;) {
     await new Promise((next) => setTimeout(next, status?.progress ? 300 : 2000));
