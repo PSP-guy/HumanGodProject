@@ -1,64 +1,112 @@
-# HumanGodProject
+# HumanGodProject（地平线行者 本地私服与启动器）
 
-《地平线行者》（Horizon Walker）PC 版（Steam）的本地私服、桌面启动器、客户端补丁与通用 Mod 框架，核心组件全部基于 Rust 构建。
+给《地平线行者》（Horizon Walker）Steam PC 版准备的**离线本地私服、桌面启动器与 Mod 管理工具**。
 
-> 本项目不含游戏本体客户端与第三方角色/版权素材，需配合正版 Steam 客户端使用。
+下载解压后双击就能用，不需要懂编程，也不会改动你的官方服务器账号。
 
-## 核心特性
+> 本项目不包含游戏本体和第三方版权素材，请先通过 Steam 安装正版《地平线行者》。
 
-- **一体化本地私服与桌面启动器（`hw-launcher` + `hw-server` + `hw-core`）**
-  - 单文件静态链接可执行程序（`HorizonWalkerPS.exe`），无需手动安装 MSVC 运行库。
-  - 内置本地 HTTP/MessagePack 服务端与 SQLite 存档存储，提供图形化管理界面（存档切换、自动与手动备份恢复、活动切换、角色/物品/邮件编辑与安全模式）。
-- **可回滚客户端补丁（`hw-patch`）**
-  - 通过轻量化 `version.dll` 在进程内完成本地服务重定向、商店/登录/活动/聊天体验适配及 Mod 虚拟文件系统接管。
-  - 启动器记录补丁安装归属，支持「检查与修复」预览、一键还原游戏目录与故障自救。
-- **通用 Mod 框架（`hw-mods` + `hw-vfs`）**
-  - 支持 `format: 2` 声明式清单（同时兼容 `format: 1`），无需手改底层数据库或硬编码补丁即可扩展新角色、服装、装备、技能、语音、轻语聊、好感剧情与轻语 Plus 帖子。
-  - 支持在启动器中直接导入 Mod 压缩包（`.zip`）、自由启用/停用排序，并在缓存未变更时增量复用。
-  - 内置 3 个开箱即用的示例 Mod（[`samples/`](Files/Source/Resources/hw-mods/samples)）：文本修改、木桩测试与完整新护卫模板。
+---
 
-## 快速开始（直接运行 Release 便携包）
+## 能用来做什么？
 
-### 运行环境
-- Windows 10 / 11（x64）
-- 已通过 Steam 安装《地平线行者》（Horizon Walker）
-- Microsoft Edge WebView2 Runtime（Windows 11 默认自带）
+- **一键启动本地私服**：打开启动器点一下「开始游戏」就能进本地私服，免费商店自动开启，玩完随时可以一键还原回官服。
+- **存档随便玩、不怕坏档**：本地存档完全独立，每次打开启动器都会自动备份；支持手动备份、改名、切换、导出，以及可视化修改角色、装备、道具、好感度和发送邮件。
+- **自由切换往期活动与爆率**：可以随时重新打开往期活动和多巴胺挑战，也能按需要调高 EX 抽取概率。
+- **可视化 Mod 管理**：支持直接在启动器里导入 `.zip` 格式的 Mod（不用自己解压）、自由开关、调整先后顺序和一键删除。停用或删除 Mod 时，存档里对应的 Mod 角色和物品会自动安全收起来，重新装回来就会原样恢复。
 
-### 安装与启动
-1. 前往 [Releases](https://github.com/PSP-guy/HumanGodProject/releases) 下载最新便携包 `HorizonWalkerPS_*.zip`（请保留原压缩包以便日后校验或重装）。
-2. 将整个压缩包解压到一个**新的可写目录**（例如 `D:\HW-PS`），避免直接解压在系统受保护目录。
-3. 双击运行 `HorizonWalkerPS.exe`。首次启动若未自动识别游戏目录，请手动选择包含 `HorizonWalker.exe` 与 `HorizonWalker_Data` 的 Steam 游戏文件夹。
-4. 点击「开始游戏」即可连接本地私服运行。
+---
 
-> 所有本地存档、备份与启动器配置均保存在解压目录下的 `Files\Runtime\data\` 中，升级或排查问题前建议完整备份该目录。
+## 新手怎么用？（4 步上手）
 
-### 常用命令行工具
+### 电脑要求
+- Windows 10 或 Windows 11（64 位）
+- 已通过 Steam 安装正版《地平线行者》（Horizon Walker）
+- Windows 11 默认即可直接运行；极少数较老的 Windows 10 如果弹窗提示缺少 WebView2，按提示点链接安装微软官方组件即可
 
-在 `HorizonWalkerPS.exe` 所在目录打开 PowerShell，可使用以下离线命令：
+### 安装与启动步骤
+1. **下载压缩包**：打开右侧的 [Releases 发布页](https://github.com/PSP-guy/HumanGodProject/releases)，下载最新版本里的 `HorizonWalkerPS_*.zip`。（**建议保留这个原压缩包**，以后文件损坏时可以直接重新解压。）
+2. **完整解压到一个新文件夹**：右键压缩包选「全部解压缩」，解压到一个普通的新文件夹里（例如 `D:\HW-PS`）。
+   - 不要直接在压缩软件窗口里双击运行。
+   - 不要解压到 `C:\Program Files` 等系统受保护目录。
+3. **打开启动器**：进入解压出来的文件夹，双击 **`HorizonWalkerPS.exe`**。
+   - 启动器会自动寻找你的 Steam 游戏目录；如果提示没找到，点「选择游戏位置」，选中包含 `HorizonWalker.exe` 的游戏文件夹即可。
+4. **开始游戏**：点右下角大按钮 **「开始游戏」**，等游戏窗口自动弹出就可以玩了。（游玩期间请保持启动器运行，可以最小化到桌面右下角托盘。）
+
+---
+
+## 日常使用指南
+
+### 1. 怎么导入、开关、删除 Mod？
+1. 点启动器左侧菜单的 **「Mod」**。
+2. 点顶部 **「导入 Mod」**，选中 `.zip` 格式的 Mod 压缩包（不用自己先解压），导入后会自动开启。
+3. 想临时关闭某个 Mod，拨动它右侧的开关；想彻底删掉，点开关旁边的红色 **「删除」** 按钮并确认即可。
+4. 开关或删除 Mod 前请先退出游戏。停用或删除后，存档里属于该 Mod 的角色和物品会自动收起来，以后重新导入并打开就能恢复原样。
+
+### 2. 怎么切回官方服务器？
+1. 先完全退出游戏。
+2. 在启动器右上角齿轮图标进入 **「设置 → 启动器」**（或在主页右下角「更多」菜单里），点击 **「移除补丁，还原游戏」**。
+3. 完成后即可直接从 Steam 登录官服。你的本地私服存档会原样保留在解压目录中，下次想玩私服再打开启动器就行。
+
+### 3. 存档存在哪里？
+你的本地存档、自动备份和设置全部保存在解压目录下的 **`Files\Runtime\data\`** 文件夹里。平时可以直接在启动器的 **「存档」** 页面里备份、改名、恢复或导出存档。
+
+### 4. 打不开、报错或闪退怎么办？
+- 先在启动器里打开 **「检查与修复」**（主页右侧问号图标，或「设置 → 检查与修复」），按提示一键自检或修复补丁。
+- 如果装了 Mod 后游戏进不去，可以点 **「进入安全模式」** 排查：安全模式会暂时关闭所有 Mod，并使用临时存档副本测试，**不会改坏你的原存档**。
+- 更多常见问题的解决办法，请查看 [常见问题与自救指南](Files/Docs/Recovery_Guide.md)。
+
+---
+
+## 以后出新版了怎么升级？（保留旧存档和 Mod）
+
+下载新版本压缩包后，可以按下面步骤把旧版的存档、设置和 Mod 安全迁过去（旧文件夹里的文件不会被删除或覆盖）：
+
+1. 先退出游戏和启动器（记得检查桌面右下角时间旁边的托盘图标，右键彻底退出）。
+2. 把**新版**压缩包完整解压到一个**全新的空文件夹**（比如 `D:\HW-New`）。
+3. 打开新版文件夹，在顶部地址栏点一下，输入 `powershell` 后按回车，会弹出命令行窗口。
+4. 把下面命令里的两个路径换成你自己的文件夹路径，粘贴回车即可（`--to` 后面填一个**还不存在**的新文件夹路径）：
 
 ```powershell
-# 离线校验发布包全部组件与 SHA-256 清单
-.\HorizonWalkerPS.exe --verify-package
-
-# 从旧版本启动器目录安全迁移存档、配置、备份与 Mod 到全新目录（原目录保持不变）
-.\HorizonWalkerPS.exe --upgrade-from "D:\HW-Old" --to "D:\HW-New"
-
-# 停用启动器在线官方公告拉取
-.\HorizonWalkerPS.exe --offline
-
-# 安全模式启动（禁用 Mod 并使用临时存档排查故障，不改写原存档）
-.\HorizonWalkerPS.exe --safe-mode
+.\HorizonWalkerPS.exe --upgrade-from "D:\你的旧版文件夹" --to "D:\升级后的新文件夹"
 ```
 
-遇到补丁占用、存档损坏或 Mod 冲突时，请优先查阅 [离线自救指南](Files/Docs/Recovery_Guide.md)。
+迁移完成后，打开新文件夹里的 `HorizonWalkerPS.exe`，确认存档和 Mod 都在即可继续玩。
 
-## Mod 制作文档
+<details>
+<summary>进阶：其他可选的排查命令（普通玩家一般用不到，点此展开）</summary>
 
-- [Mod 编写指南](Files/Docs/Mods.md)：清单格式、新角色/服装/装备/技能、立绘与未来结晶槽位、语音与模型打包说明。
-- [剧情剧本教程](Files/Docs/Story_Script_Guide.md)：轻语聊、好感度剧情与轻语 Plus 帖子的纯文本剧本语法。
-- [通用示例 Mod](Files/Source/Resources/hw-mods/samples)：包含 `text-change`、`training-dummy`、`new-guard` 三套最小可运行模板。
+在 `HorizonWalkerPS.exe` 所在文件夹的地址栏输入 `powershell` 回车后，可使用以下命令：
 
-## 源码架构
+- **检查下载的发布包是否完整、有没有缺文件或损坏**：
+  ```powershell
+  .\HorizonWalkerPS.exe --verify-package
+  ```
+- **纯离线启动（不联网拉取 Steam 公告）**：
+  ```powershell
+  .\HorizonWalkerPS.exe --offline
+  ```
+- **用命令行直接进安全模式（暂停 Mod，使用临时存档副本排查问题）**：
+  ```powershell
+  .\HorizonWalkerPS.exe --safe-mode
+  ```
+
+</details>
+
+---
+
+## 想自己做 Mod 或写剧情？
+
+- [Mod 制作指南](Files/Docs/Mods.md)：如何改文字、换立绘、加新服装、加新角色、配语音和打包模型。
+- [剧情剧本教程](Files/Docs/Story_Script_Guide.md)：如何用纯文本编写轻语聊、好感度剧情和轻语 Plus 帖子。
+- [官方示例 Mod](Files/Source/Resources/hw-mods/samples)：包含 3 个可直接照抄修改的模板（改文字 `text-change`、木桩测试 `training-dummy`、完整新护卫 `new-guard`）。
+
+---
+
+<details>
+<summary>给开发者：源码结构与自行编译说明（普通玩家无需阅读，点此展开）</summary>
+
+### 源码架构
 
 Rust 工作区位于 [`Files/Source/Cargo.toml`](Files/Source/Cargo.toml)，共包含 7 个 crate：
 
@@ -72,14 +120,12 @@ Rust 工作区位于 [`Files/Source/Cargo.toml`](Files/Source/Cargo.toml)，共�
 | `Files/Source/Resources/hw-vfs` | 零拷贝 `assets.pak` 打包与多层覆盖虚拟文件系统 |
 | `Files/Source/Code-Generator/hw-codegen` | 基于协议 Schema 的 Rust MessagePack DTO 代码生成器 |
 
-## 从源码编译与测试
-
-### 环境要求
-- Rust 工具链（支持 `x86_64-pc-windows-msvc` 目标）
+### 编译环境要求
+- Rust 工具链（`x86_64-pc-windows-msvc` 目标）
 - Visual Studio Build Tools（MSVC C++ 工具链与 Windows SDK）
-- Python 3.11+（仅用于执行发布打包脚本）
+- Python 3.11+（仅用于运行发布打包脚本）
 
-### 编译与运行测试
+### 编译与测试
 
 ```powershell
 cd Files\Source
@@ -98,8 +144,12 @@ cargo build --release --locked -p hw-launcher
 python -B Files\Source\make_release.py
 ```
 
+</details>
+
+---
+
 ## 开源协议与免责声明
 
 本项目原创代码与文档基于 [The Unlicense](LICENSE) 释放至公有领域：任何人均可自由复制、修改、分发或以任何方式使用本仓库内容，无需署名，也不附带额外许可限制。
 
-本软件按“现状（AS IS）”提供，不附带任何明示或暗示的担保（包括但不限于适销性、特定用途适用性及不侵权担保）。在适用法律允许的最大范围内，作者不对任何因使用、修改或分发本软件而产生的直接、间接、附带或衍生责任与损失负责；一切使用行为及其后果均由使用者自行承担。本项目不包含原游戏本体及第三方版权素材，相关第三方权利仍归原权利方所有。
+本软件按“现状（AS IS）”提供，不附带任何明示或暗示的担保。使用、修改或分发本软件所产生的任何直接、间接、附带或衍生后果与责任均由使用者自行承担。本项目不包含原游戏本体及第三方版权素材，相关第三方权利仍归原权利方所有。
