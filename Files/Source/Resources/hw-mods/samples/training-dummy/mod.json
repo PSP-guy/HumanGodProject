@@ -1,0 +1,165 @@
+{
+  "format": 2,
+  "name": "测试木桩",
+  "version": "1.0",
+  "author": "",
+  "description": "打开后，剧情关卡「外出的理由」里的敌人换成三只血很厚的混破亡，用来试技能和伤害。试完关掉，关卡就变回原样。",
+  "tables": {
+    "Monster": {
+      "add": [
+        {
+          "like": {
+            "MonsterID": 33
+          },
+          "set": {
+            "MonsterID": 20001,
+            "PrefabLoad": "Prefab_Hero_Hongpamang_N01",
+            "MonsterIconFileName": "UI_Icon_Hero_Hongpamang_N01",
+            "MonsterModelFileName": "Model_Hero_Hongpamang_N01",
+            "ClassIconFileName": "UI_Icon_Class_LesserIncubus",
+            "monsterOwnSkillKeys": [
+              "DreamShock",
+              "MonsterCommonStealthDetect",
+              "MonsterCommonStealthDetectSmall"
+            ],
+            "MonsterAIUseBehaviorTree": false,
+            "MonsterOwnAIID": 1,
+            "MonsterHeroID": 31,
+            "MonsterHeroWeaponID1": 211101,
+            "MonsterHeroWeaponID2": 0,
+            "MonsterPowerRankType": 1,
+            "MonsterStatCorrections": {
+              "Health": 1000000,
+              "MeleePower": 1,
+              "ShootPower": 1,
+              "MagicPower": 1,
+              "DodgeRating": 0,
+              "HitRating": -1000
+            },
+            "MonsterStatLvUpHealth": {
+              "Value": 0
+            },
+            "MonsterStatLvUpMeleePower": {
+              "Value": 0
+            },
+            "MonsterStatLvUpMagicPower": {
+              "Value": 0
+            },
+            "MonsterStatLvUpDodgeRating": {
+              "Value": 0
+            },
+            "MonsterKnockBackCoefficientPer100": 0,
+            "MonsterCanDoCounterAttack": false
+          }
+        },
+        {
+          "like": {
+            "MonsterID": 33
+          },
+          "set": {
+            "MonsterID": 20002,
+            "PrefabLoad": "Prefab_Hero_Hongpamang_N01",
+            "MonsterIconFileName": "UI_Icon_Hero_Hongpamang_N01",
+            "MonsterModelFileName": "Model_Hero_Hongpamang_N01",
+            "ClassIconFileName": "UI_Icon_Class_LesserIncubus",
+            "monsterOwnSkillKeys": [
+              "DreamShock",
+              "MonsterCommonStealthDetect",
+              "MonsterCommonStealthDetectSmall"
+            ],
+            "MonsterAIUseBehaviorTree": false,
+            "MonsterOwnAIID": 1,
+            "MonsterHeroID": 31,
+            "MonsterHeroWeaponID1": 211101,
+            "MonsterHeroWeaponID2": 0,
+            "MonsterPowerRankType": 0,
+            "MonsterStatCorrections": {
+              "Health": 1000000,
+              "MeleePower": 1,
+              "ShootPower": 1,
+              "MagicPower": 1,
+              "DodgeRating": 0,
+              "HitRating": -1000
+            },
+            "MonsterStatLvUpHealth": {
+              "Value": 0
+            },
+            "MonsterStatLvUpMeleePower": {
+              "Value": 0
+            },
+            "MonsterStatLvUpMagicPower": {
+              "Value": 0
+            },
+            "MonsterStatLvUpDodgeRating": {
+              "Value": 0
+            },
+            "MonsterKnockBackCoefficientPer100": 0,
+            "MonsterCanDoCounterAttack": false
+          }
+        }
+      ]
+    },
+    "MonsterWave": {
+      "change": [
+        {
+          "where": {
+            "MonsterWaveID": 1218
+          },
+          "set": {
+            "waveMonsters": [
+              {
+                "ID": 20001,
+                "Level": 50,
+                "DropItemGroupID": 0
+              },
+              {
+                "ID": 20002,
+                "Level": 50,
+                "DropItemGroupID": 0
+              },
+              {
+                "ID": 20002,
+                "Level": 50,
+                "DropItemGroupID": 0
+              },
+              {
+                "ID": 0,
+                "Level": 50,
+                "DropItemGroupID": 0
+              },
+              {
+                "ID": 0,
+                "Level": 50,
+                "DropItemGroupID": 0
+              },
+              {
+                "ID": 0,
+                "Level": 50,
+                "DropItemGroupID": 0
+              }
+            ],
+            "waveSpawnUncontrollableFriendlySetHeros": [
+              {
+                "ID": 0,
+                "Level": 30
+              },
+              {
+                "ID": 0,
+                "Level": 30
+              },
+              {
+                "ID": 0,
+                "Level": 30
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "texts": {
+    "Monster.MonsterName.20001": "木桩混破亡",
+    "Monster.MonsterName.20002": "小木桩混破亡",
+    "StageEvent.StageEventName.5": "测试木桩"
+  }
+}

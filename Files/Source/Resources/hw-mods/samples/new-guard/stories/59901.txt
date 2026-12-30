@@ -1,0 +1,17 @@
+hero: 9900
+background: Dialogue_BG_ScreenShot_Lobby_Main_001
+music: BGM_Dayoff
+
+[leave: 9900]
+* 大厅的门轻轻地开了。
+[place: 9900]
+{Smile_Glad_001} 人神大人，你好！
+这里比我想的还要大。
+> 我带你走一圈吧。
+  {Smile} 真的可以吗？那就拜托你了。
+> 迷路了就喊我。
+  {Smile} 那我现在就喊。人神大人！
+[background: Dialogue_BG_Illustration_Discover_hallway_001]
+* 两个人沿着走廊慢慢往前走。
+@广播 晚餐已经准备好了，请大家到食堂集合。
+{Smile_Glad_001} 我们也去吧！

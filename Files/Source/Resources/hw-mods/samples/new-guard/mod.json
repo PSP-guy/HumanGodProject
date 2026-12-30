@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "name": "示例：新护卫",
+  "version": "1.0",
+  "author": "",
+  "description": "以贝拉为模板的新护卫，带三段轻语聊和一段好感度剧情。照着它改就能做自己的角色。",
+  "heroes": [
+    {
+      "id": 9900,
+      "like": 17,
+      "costume": 64900,
+      "name": "示例护卫",
+      "title": "从 Mod 里来的护卫",
+      "story": "这里写角色介绍。",
+      "message": "今天也请多关照。",
+      "greetings": ["欢迎回来！", "今天想做什么？"],
+      "profile": { "Hometown": "Mod 文件夹" }
+    }
+  ],
+  "gear": [
+    { "id": 999900, "like": 201501, "name": "示例武器", "story": "这里写武器的故事。" }
+  ]
+}

@@ -1,0 +1,31 @@
+[package]
+name = "hw-launcher"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "HorizonWalkerPS"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+hw-core = { path = "../../Core-and-Server/hw-core" }
+hw-mods = { path = "../../Resources/hw-mods" }
+hw-server = { path = "../../Core-and-Server/hw-server" }
+hw-vfs = { path = "../../Resources/hw-vfs" }
+mimalloc.workspace = true
+regex-automata = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tao.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows.workspace = true
+wry.workspace = true
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }

@@ -1,0 +1,17 @@
+/target/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.jsonl
+*.pak
+*.7z
+*.rar
+*.zip
+/Files/Source/Environments/
+/Files/Runtime/
+/Files/Official_Archive/
+/HorizonWalkerPS.exe
+__pycache__/
+
+/Backups/

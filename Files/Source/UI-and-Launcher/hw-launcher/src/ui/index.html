@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地平线行者 启动器</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<nav id="menu" aria-label="页面"></nav>
+<header id="bar">
+  <button type="button" id="gear" title="设置" aria-label="设置"></button>
+  <div id="bar-buttons" hidden>
+    <button type="button" data-do="minimize" aria-label="最小化"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+    <button type="button" data-do="close" aria-label="关闭"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+  </div>
+</header>
+<div id="top">
+  <nav id="tabs" class="tabs" aria-label="分页"></nav>
+  <div id="line"></div>
+</div>
+<main>
+  <p id="offline" class="notice bad" hidden>本地服务没有响应。请关闭启动器再重新打开，存档不受影响。</p>
+  <p id="preparing" class="notice" role="status" hidden></p>
+  <div id="notices"></div>
+  <div id="page" tabindex="-1"></div>
+</main>
+<dialog id="dialog">
+  <form method="dialog">
+    <h2 id="dialog-title"></h2>
+    <div id="dialog-body"></div>
+    <div class="buttons" id="dialog-buttons"></div>
+  </form>
+</dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="/ui/things.js"></script>
+<script src="/ui/app.js"></script>
+</body>
+</html>

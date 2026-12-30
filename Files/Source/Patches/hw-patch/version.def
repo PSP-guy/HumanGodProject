@@ -1,0 +1,19 @@
+LIBRARY version
+EXPORTS
+    GetFileVersionInfoA         = hw_proxy_GetFileVersionInfoA          @1
+    GetFileVersionInfoByHandle  = hw_proxy_GetFileVersionInfoByHandle   @2
+    GetFileVersionInfoExA       = hw_proxy_GetFileVersionInfoExA        @3
+    GetFileVersionInfoExW       = hw_proxy_GetFileVersionInfoExW        @4
+    GetFileVersionInfoSizeA     = hw_proxy_GetFileVersionInfoSizeA      @5
+    GetFileVersionInfoSizeExA   = hw_proxy_GetFileVersionInfoSizeExA    @6
+    GetFileVersionInfoSizeExW   = hw_proxy_GetFileVersionInfoSizeExW    @7
+    GetFileVersionInfoSizeW     = hw_proxy_GetFileVersionInfoSizeW      @8
+    GetFileVersionInfoW         = hw_proxy_GetFileVersionInfoW          @9
+    VerFindFileA                = hw_proxy_VerFindFileA                 @10
+    VerFindFileW                = hw_proxy_VerFindFileW                 @11
+    VerInstallFileA             = hw_proxy_VerInstallFileA              @12
+    VerInstallFileW             = hw_proxy_VerInstallFileW              @13
+    VerLanguageNameA            = hw_proxy_VerLanguageNameA             @14
+    VerLanguageNameW            = hw_proxy_VerLanguageNameW             @15
+    VerQueryValueA              = hw_proxy_VerQueryValueA               @16
+    VerQueryValueW              = hw_proxy_VerQueryValueW               @17

@@ -1,0 +1,15 @@
+[package]
+name = "hw-patch"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "version"
+crate-type = ["cdylib"]
+
+[dependencies]
+minhook.workspace = true
+windows.workspace = true
+
+[build-dependencies]
+cc = "1"
