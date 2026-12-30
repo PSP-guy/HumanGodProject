@@ -1,6 +1,6 @@
 //! Backups with names and a recycle bin, import and export, and the recovery at start-up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -181,6 +181,60 @@ pub fn throw_away(store: &NormalizedStore, file: &str) -> Result<String> {
     Ok("已移到回收站，还可以找回".into())
 }
 
+/// Moves multiple chosen backups to the recycle bin. Rolls back earlier moves if a later rename fails.
+pub fn throw_away_many(store: &NormalizedStore, files: &[String]) -> Result<String> {
+    ensure!(!files.is_empty(), "没有选择要删除的备份");
+    let backup_dir = store.backup_dir();
+    let _backup_pin = crate::process::location::directory_handle(&backup_dir).context("没有找到备份目录")?;
+    let trash = trash_dir(store);
+    if trash.try_exists()? {
+        drop(crate::process::location::directory_handle(&trash)?);
+    }
+    let mut seen = BTreeSet::new();
+    let mut sources = Vec::with_capacity(files.len());
+    for file in files {
+        ensure!(seen.insert(file.as_str()), "所选备份里有重复项");
+        let path = find(&backup_dir, file)?;
+        crate::process::preflight::replaceable(&path).map_err(crate::process::preflight::explain)?;
+        sources.push((file.clone(), path));
+    }
+    fs::create_dir_all(&trash)?;
+    let _trash_pin = crate::process::location::directory_handle(&trash)?;
+    let mut moved: Vec<(PathBuf, PathBuf, String, String)> = Vec::with_capacity(sources.len());
+    for (file, from) in sources {
+        let to = free_file(&trash, &file);
+        if let Err(e) = fs::rename(&from, &to) {
+            for (orig, dst, _, _) in moved.into_iter().rev() {
+                if let Err(undo) = fs::rename(&dst, &orig) {
+                    tracing::warn!("rollback failed for {}: {undo}", dst.display());
+                }
+            }
+            return Err(crate::process::preflight::explain(
+                anyhow::Error::from(e).context(format!("移动 {file} 没有成功，文件可能被占用，已还原本次操作")),
+            ));
+        }
+        let target_name = file_name(&to);
+        moved.push((from, to, file, target_name));
+    }
+    let mut all = names(store);
+    let mut changed = false;
+    for (_, _, old_file, new_file) in &moved {
+        if let Some(name) = all.get(old_file).cloned() {
+            if new_file != old_file {
+                all.insert(new_file.clone(), name);
+                if !backup_dir.join(old_file).exists() && !trash.join(old_file).exists() {
+                    all.remove(old_file);
+                }
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        save_names(store, &all)?;
+    }
+    Ok(format!("已将 {} 份备份移到回收站，还可以找回", moved.len()))
+}
+
 pub fn take_back(store: &NormalizedStore, file: &str) -> Result<String> {
     move_file(store, file, &trash_dir(store), &store.backup_dir())?;
     Ok("已从回收站找回".into())
@@ -194,6 +248,37 @@ pub fn delete(store: &NormalizedStore, file: &str) -> Result<String> {
         save_names(store, &all)?;
     }
     Ok("已彻底删除".into())
+}
+
+/// Permanently deletes every backup file in the recycle bin after checking all of them can be removed.
+pub fn empty_trash(store: &NormalizedStore) -> Result<String> {
+    let trash = trash_dir(store);
+    ensure!(trash.try_exists()?, "回收站已经是空的");
+    let _trash_pin = crate::process::location::directory_handle(&trash)?;
+    let files = list_backups(&trash);
+    ensure!(!files.is_empty(), "回收站已经是空的");
+    for path in &files {
+        crate::process::preflight::replaceable(path).map_err(crate::process::preflight::explain)?;
+    }
+    let mut removed = Vec::with_capacity(files.len());
+    for path in &files {
+        let name = file_name(path);
+        fs::remove_file(path)
+            .with_context(|| format!("删除 {name} 没有成功，文件可能被占用"))
+            .map_err(crate::process::preflight::explain)?;
+        removed.push(name);
+    }
+    let mut all = names(store);
+    let mut changed = false;
+    for file in &removed {
+        if !store.backup_dir().join(file).exists() && all.remove(file).is_some() {
+            changed = true;
+        }
+    }
+    if changed {
+        save_names(store, &all)?;
+    }
+    Ok(format!("已清空回收站，共彻底删除 {} 份存档", removed.len()))
 }
 
 /// Adds a save file to the list. The current save stays as it is.
@@ -555,5 +640,57 @@ mod tests {
         let new = backups(&s).into_iter().find(|b| b.name == "原版（已修改）").unwrap();
         assert_eq!((bag(&s, Some(&new.file)).unwrap().gold, bag(&s, Some(&file)).unwrap().gold), (6, 5));
         assert_eq!(bag(&s, None).unwrap().gold, 5);
+    }
+
+    #[test]
+    fn batch_throw_away_and_empty_trash_validate_all_before_mutating() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let (_dir, s) = Folder::new("batch");
+        gold(&s, 10);
+        backup_now(&s, "一号").unwrap();
+        backup_now(&s, "二号").unwrap();
+        backup_now(&s, "三号").unwrap();
+        let all = backups(&s);
+        assert_eq!(all.len(), 3);
+        let by_name = |name: &str| all.iter().find(|e| e.name == name).unwrap().file.clone();
+        let (f1, f2, f3) = (by_name("一号"), by_name("二号"), by_name("三号"));
+
+        assert!(empty_trash(&s).is_err(), "empty bin is refused");
+        assert!(throw_away_many(&s, &[]).is_err());
+        assert!(throw_away_many(&s, &[f1.clone(), f1.clone()]).is_err());
+        assert!(throw_away_many(&s, &[f1.clone(), "../local_save.db".into()]).is_err());
+        assert_eq!(backups(&s).len(), 3, "failed validation moves nothing");
+
+        // A locked backup rejects the whole batch before moving anything.
+        let lock =
+            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(s.backup_dir().join(&f2)).unwrap();
+        assert!(throw_away_many(&s, &[f1.clone(), f2.clone()]).is_err());
+        drop(lock);
+        assert_eq!((backups(&s).len(), trash(&s).len()), (3, 0));
+
+        // Batch move two backups, keeping the third intact.
+        let msg = throw_away_many(&s, &[f1.clone(), f2.clone()]).unwrap();
+        assert!(msg.contains("2 份"), "{msg}");
+        assert_eq!((backups(&s).len(), trash(&s).len()), (1, 2));
+        assert_eq!(backups(&s)[0].file, f3);
+        assert!(trash(&s).iter().any(|e| e.name == "一号") && trash(&s).iter().any(|e| e.name == "二号"));
+
+        // Unrelated non-db file in trash is untouched; locked db in trash stops emptying before removing any file.
+        let note = trash_dir(&s).join("keep.txt");
+        fs::write(&note, b"keep").unwrap();
+        let lock =
+            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(trash_dir(&s).join(&f1)).unwrap();
+        assert!(empty_trash(&s).is_err());
+        drop(lock);
+        assert_eq!(trash(&s).len(), 2, "preflight refusal deletes nothing");
+
+        let msg = empty_trash(&s).unwrap();
+        assert!(msg.contains("2 份"), "{msg}");
+        assert!(trash(&s).is_empty());
+        assert_eq!(fs::read(&note).unwrap(), b"keep");
+        assert!(!names(&s).contains_key(&f1) && !names(&s).contains_key(&f2) && names(&s).contains_key(&f3));
+        assert!(empty_trash(&s).is_err());
     }
 }

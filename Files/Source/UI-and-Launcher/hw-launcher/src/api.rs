@@ -396,6 +396,8 @@ async fn list_saves(State(ls): State<LauncherState>) -> Result<Json<SaveLists>, 
 struct SaveReq {
     /// File of a backup; without it the current save is meant.
     file: Option<String>,
+    /// Files of backups for batch operations.
+    files: Vec<String>,
     name: String,
     /// Last modification time and size shown by the repair page.
     selected: Option<(u64, u64)>,
@@ -452,12 +454,20 @@ async fn throw_away(State(ls): State<LauncherState>, Json(req): Json<SaveReq>) -
     run("throw away", ls, move |ls| saves::throw_away(&ls.server_state.store, req.file()?)).await
 }
 
+async fn throw_away_many(State(ls): State<LauncherState>, Json(req): Json<SaveReq>) -> ActionResult {
+    run("throw away many", ls, move |ls| saves::throw_away_many(&ls.server_state.store, &req.files)).await
+}
+
 async fn take_back(State(ls): State<LauncherState>, Json(req): Json<SaveReq>) -> ActionResult {
     run("take back", ls, move |ls| saves::take_back(&ls.server_state.store, req.file()?)).await
 }
 
 async fn delete(State(ls): State<LauncherState>, Json(req): Json<SaveReq>) -> ActionResult {
     run("delete", ls, move |ls| saves::delete(&ls.server_state.store, req.file()?)).await
+}
+
+async fn empty_trash(State(ls): State<LauncherState>) -> ActionResult {
+    run("empty trash", ls, |ls| saves::empty_trash(&ls.server_state.store)).await
 }
 
 async fn import(State(ls): State<LauncherState>, Json(req): Json<SaveReq>) -> ActionResult {
@@ -849,8 +859,10 @@ async fn read_whole_request(State(safe): State<bool>, req: Request, next: Next) 
                         | "/new-game"
                         | "/rename"
                         | "/throw-away"
+                        | "/throw-away-many"
                         | "/take-back"
                         | "/delete"
+                        | "/empty-trash"
                         | "/import"
                         | "/export"
                 ) =>
@@ -925,8 +937,10 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
         .route("/new-game", post(new_game))
         .route("/rename", post(rename))
         .route("/throw-away", post(throw_away))
+        .route("/throw-away-many", post(throw_away_many))
         .route("/take-back", post(take_back))
         .route("/delete", post(delete))
+        .route("/empty-trash", post(empty_trash))
         .route("/import", post(import))
         .route("/export", post(export))
         .route("/mods-in-save", get(mods_in_save))

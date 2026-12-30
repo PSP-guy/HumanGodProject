@@ -778,6 +778,8 @@ pages.saves = {
     }
     page.append(el("div", { id: "save-lock" }), el("div", { id: "save-list" }, el("p.lead", {}, "正在读取…")));
     this.text = "";
+    this.picking = false;
+    this.picked = new Set();
     // Which of the two parts is open, for the whole list and for what a search found.
     this.side = { all: null, found: null };
     this.search = el("input.grow", { type: "search", placeholder: "搜索存档名", "aria-label": "搜索存档名", oninput: () => { this.text = this.search.value; this.draw(true); } });
@@ -790,24 +792,41 @@ pages.saves = {
     let lists;
     try { lists = await call("saves"); } catch (e) { toast(e.message, true); return; }
     if (current !== "saves") return;
+    const valid = new Set(lists.backups.map((b) => b.file));
+    for (const file of [...this.picked]) if (!valid.has(file)) this.picked.delete(file);
+    if (!lists.backups.length) this.picking = false;
     this.wasLocked = locked();
     this.shown = JSON.stringify(status?.save);
     const then = (work) => async () => { const done = await work(); await this.load(); return done; };
     const act = (path, body) => then(() => call(path, body));
     const card = (look, title, text, info, ...buttons) => el("div.save" + look, {},
-      el("div.name", {}, el("b", { title }, title)), el("small", {}, text), el("small", {}, info ? (info.registered ? info.nickname : "还没取名") : " ", info?.has_mods && ` · ${OF_MODS}`), meters(info), el("div.buttons", {}, buttons));
-    const backup = (save) => card("", titleOf(save), `${when(save.time_ms)}${save.name ? " · " + kindOf(save.file) : ""}`, save.info,
-      button("go.small", "换成这份", async () => {
-        const yes = await ask("换成这份存档？", el("div", {}, el("p", {}, `${titleOf(save)}（${when(save.time_ms)}）。现在的进度会先自动备份。`), await modsOf(save)), "换成这份");
-        return yes ? then(() => call("restore", { file: save.file }))() : null;
-      }, { disabled: locked() || !save.info }),
-      moreButton(() => [
-        button("entry", "改名", async () => {
-          const name = await ask("给存档取个名字", null, "保存", { input: save.name || kindOf(save.file) });
-          return name ? then(() => call("rename", { file: save.file, name }))() : null;
-        }),
-        button("entry", "导出", () => call("export", { file: save.file })),
-        button("entry", "删除（移到回收站）", act("throw-away", { file: save.file }))]));
+      el("div.name", {}, el("b", { title }, title)), el("small", {}, text), el("small", {}, info ? (info.registered ? info.nickname : "还没取名") : " ", info?.has_mods && ` · ${OF_MODS}`), meters(info), buttons.length > 0 && el("div.buttons", {}, buttons));
+    const backup = (save) => {
+      const text = `${when(save.time_ms)}${save.name ? " · " + kindOf(save.file) : ""}`;
+      if (this.picking) {
+        const isPicked = this.picked.has(save.file);
+        const toggle = () => { isPicked ? this.picked.delete(save.file) : this.picked.add(save.file); this.draw(); };
+        const box = el("input", { type: "checkbox", checked: isPicked, "aria-label": `选择 ${titleOf(save)}`, onchange: toggle });
+        const node = el("div.save.picking" + (isPicked ? ".picked" : ""), { onclick: (e) => { if (e.target !== box) toggle(); } },
+          el("div.name", {}, el("b", { title: titleOf(save) }, titleOf(save)), box),
+          el("small", {}, text),
+          el("small", {}, save.info ? (save.info.registered ? save.info.nickname : "还没取名") : " ", save.info?.has_mods && ` · ${OF_MODS}`),
+          meters(save.info));
+        return node;
+      }
+      return card("", titleOf(save), text, save.info,
+        button("go.small", "换成这份", async () => {
+          const yes = await ask("换成这份存档？", el("div", {}, el("p", {}, `${titleOf(save)}（${when(save.time_ms)}）。现在的进度会先自动备份。`), await modsOf(save)), "换成这份");
+          return yes ? then(() => call("restore", { file: save.file }))() : null;
+        }, { disabled: locked() || !save.info }),
+        moreButton(() => [
+          button("entry", "改名", async () => {
+            const name = await ask("给存档取个名字", null, "保存", { input: save.name || kindOf(save.file) });
+            return name ? then(() => call("rename", { file: save.file, name }))() : null;
+          }),
+          button("entry", "导出", () => call("export", { file: save.file })),
+          button("entry", "删除（移到回收站）", act("throw-away", { file: save.file }))]));
+    };
     const bin = (save) => card("", titleOf(save), when(save.time_ms), save.info,
       button("plain.small", "找回", act("take-back", { file: save.file })),
       button("danger.small", "彻底删除", async () => {
@@ -838,9 +857,40 @@ pages.saves = {
         ontoggle: (e) => { if (e.target.open) side[view] = name; else if (side[view] === name) side[view] = null; },
       }, el("summary.divider", {}, title), content);
       const none = "还没有备份。有了进度以后，每次打开启动器都会自动备份一份。";
+      const visiblePicked = backups.filter((b) => this.picked.has(b.file));
+      const allPicked = backups.length > 0 && visiblePicked.length === backups.length;
+      const backupTools = backups.length > 0 && el("div.bar", {}, this.picking
+        ? [
+          el("span.lead.grow", {}, `已选 ${visiblePicked.length} / ${backups.length} 份`),
+          el("button.plain.small", { id: "saves-select-all", type: "button", onclick: () => {
+            for (const b of backups) allPicked ? this.picked.delete(b.file) : this.picked.add(b.file);
+            this.draw();
+          } }, allPicked ? "取消全选" : "全选"),
+          button("danger.small", `移到回收站（${visiblePicked.length}）`, async () => {
+            const files = visiblePicked.map((b) => b.file);
+            const yes = await ask(`将这 ${files.length} 份备份移到回收站？`, el("p", {}, "移到回收站后，还可以随时找回。"), "移到回收站", { danger: true });
+            if (!yes) return null;
+            const done = await call("throw-away-many", { files });
+            this.picking = false;
+            this.picked.clear();
+            await this.load();
+            return done;
+          }, { id: "saves-batch-confirm", disabled: !visiblePicked.length }),
+          el("button.plain.small", { id: "saves-batch-cancel", type: "button", onclick: () => { this.picking = false; this.picked.clear(); this.draw(); } }, "取消"),
+        ]
+        : [
+          el("span.lead.grow", {}, `共 ${backups.length} 份备份`),
+          el("button.plain.small", { id: "saves-batch-toggle", type: "button", onclick: () => { this.picking = true; this.picked.clear(); this.draw(); } }, "批量删除"),
+        ]);
+      const trashTools = trash.length > 0 && el("div.bar", {},
+        el("span.lead.grow", {}, trash.length === lists.trash.length ? `回收站共 ${lists.trash.length} 份存档` : `匹配 ${trash.length} 份（回收站共 ${lists.trash.length} 份）`),
+        button("danger.small", "清空回收站", async () => {
+          const yes = await ask("清空回收站？", el("p", {}, `将彻底删除回收站里的全部 ${lists.trash.length} 份存档，删除后无法找回。`), "清空回收站", { danger: true });
+          return yes ? then(() => call("empty-trash", {}))() : null;
+        }, { id: "saves-empty-trash" }));
       $("save-list").replaceChildren(...view === "all" ? [el("div.saves", {}, now())] : backups.length || trash.length ? [] : [el("p.lead", {}, "没有找到这个名字的存档")],
-        part("backups", "备份", backups.length ? el("div.saves", {}, backups.map(backup)) : el("p.lead", {}, none), view === "found" && !backups.length),
-        part("trash", "回收站", el("div.saves", {}, trash.map(bin)), !trash.length));
+        part("backups", backups.length ? `备份（${backups.length}）` : "备份", backups.length ? el("div", {}, backupTools, el("div.saves", {}, backups.map(backup))) : el("p.lead", {}, none), view === "found" && !backups.length),
+        part("trash", trash.length ? `回收站（${trash.length}）` : "回收站", el("div", {}, trashTools, el("div.saves", {}, trash.map(bin))), !trash.length));
     };
     this.draw();
   },

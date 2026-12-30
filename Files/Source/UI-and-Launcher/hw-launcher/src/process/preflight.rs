@@ -20,7 +20,7 @@ pub(crate) fn directory(dir: &Path) -> Result<()> {
 }
 
 /// Atomic replacement and removal both need deletion rights and compatible sharing.
-pub(super) fn replaceable(path: &Path) -> Result<()> {
+pub(crate) fn replaceable(path: &Path) -> Result<()> {
     let file = location::plain_file(path)?.with_context(|| format!("{} 已被移走，请重新检查", path.display()))?;
     ensure!(
         !file.metadata()?.permissions().readonly(),

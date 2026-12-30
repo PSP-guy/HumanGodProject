@@ -124,6 +124,8 @@ label.pick input { margin-top: .25rem; }
 .glass .meter { grid-template-columns: 5rem minmax(0, 1fr) 5rem; align-items: center; } .glass .meter > div { grid-column: 2; grid-row: 1; } .glass .meter > b { text-align: right; }
 .saves { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .8rem; }
 .save { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--round); padding: .9rem 1rem; } .save.now { border-color: var(--accent); }
+.save.picking { cursor: pointer; } .save.picking:hover { border-color: #8d939e; } .save.picked { border-color: var(--accent); background: #26221ee0; }
+.save .name { align-items: center; } .save .name input[type=checkbox] { cursor: pointer; }
 .of-mods { display: block; color: var(--soft); font-size: .82rem; white-space: nowrap; }
 .save small { color: var(--soft); font-size: .87rem; min-height: 1.4em; } .save .name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .save .meters { margin: .6rem 0 .9rem; }
 .save .buttons { margin-top: auto; } .save .buttons > :first-child { flex: 1; } .save .round { width: 2.1rem; height: 2.1rem; background: #3a3e47; }
