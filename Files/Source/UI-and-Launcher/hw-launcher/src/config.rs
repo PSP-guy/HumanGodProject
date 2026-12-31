@@ -21,7 +21,6 @@ pub struct LauncherConfig {
     pub port: u16,
     pub auto_guest_login: bool,
     pub chat_scroll_fix: bool,
-    pub bepinex_enabled: bool,
     /// Optional HWMI (3DMigoto) appearance-mod sidecar toggle.
     pub hwmi_enabled: bool,
     /// Only needed when Steam / HorizonWalker.exe runs elevated as Administrator.
@@ -31,6 +30,8 @@ pub struct LauncherConfig {
     pub on_close: OnClose,
     /// Automatically check GitHub Releases for a newer launcher build on startup.
     pub check_updates_on_startup: bool,
+    /// UI display language: `"zh"` (Simplified Chinese) or `"en"` (English).
+    pub language: String,
     /// The player has once been told where the launcher goes when it is hidden.
     pub knows_tray: bool,
 }
@@ -60,12 +61,17 @@ impl LauncherConfig {
             crate::process::game_dir(self)?;
         }
         ensure!((1..=MAX_EX_RATE).contains(&self.ex_rate), "爆率倍数必须在 1 到 {MAX_EX_RATE} 之间");
+        ensure!(self.language == "zh" || self.language == "en", "不支持的语言设置");
         Ok(())
     }
 
     pub fn game_dir(&self) -> Option<PathBuf> {
         let dir = self.game_dir.trim();
         (!dir.is_empty()).then(|| dir.into())
+    }
+
+    pub fn is_english(&self) -> bool {
+        self.language == "en"
     }
 }
 
@@ -76,12 +82,12 @@ impl Default for LauncherConfig {
             port: 10091,
             auto_guest_login: true,
             chat_scroll_fix: true,
-            bepinex_enabled: false,
             hwmi_enabled: true,
             hwmi_require_admin: false,
             ex_rate: 1,
             on_close: OnClose::Ask,
             check_updates_on_startup: true,
+            language: "zh".into(),
             knows_tray: false,
         }
     }
@@ -225,8 +231,8 @@ mod tests {
 
         save_config(&path, &LauncherConfig { port: 7, ..cfg }).unwrap();
         assert_eq!(load_config(&path).0.port, 7);
-        // Older settings had a switch for the free shop.
-        fs::write(&path, b"{\"port\": 9, \"free_shop\": false}").unwrap();
+        // Older settings had switches for the free shop and BepInEx; both are ignored cleanly.
+        fs::write(&path, b"{\"port\": 9, \"free_shop\": false, \"bepinex_enabled\": true}").unwrap();
         assert!(matches!(load_config(&path), (c, None) if c.port == 9 && c.ex_rate == 1 && c.on_close == OnClose::Ask));
         assert!(patch_ini(9, &load_config(&path).0).contains("enable_free_shop = true"));
         fs::remove_dir_all(&dir).unwrap();

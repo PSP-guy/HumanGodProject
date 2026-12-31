@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn embedded_tables_load_and_contain_no_mod_heroes() {
         let t = tables();
-        assert_eq!(t.game_version, "1.61.1");
+        assert_eq!(t.game_version, "1.62.0");
         assert_eq!(t.heroes.len(), 93);
         assert!(t.heroes.values().all(|h| h.id <= 1000));
     }

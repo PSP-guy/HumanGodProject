@@ -10,6 +10,10 @@
 <body>
 <nav id="menu" aria-label="页面"></nav>
 <header id="bar">
+  <div id="lang-switch" class="lang-switch" role="group" aria-label="Language">
+    <button type="button" data-lang="zh" aria-pressed="true">中</button>
+    <button type="button" data-lang="en" aria-pressed="false">EN</button>
+  </div>
   <button type="button" id="gear" title="设置" aria-label="设置"></button>
   <div id="bar-buttons" hidden>
     <button type="button" data-do="minimize" aria-label="最小化"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
@@ -34,6 +38,7 @@
   </form>
 </dialog>
 <div id="toasts" role="status" aria-live="polite"></div>
+<script src="/ui/i18n.js"></script>
 <script src="/ui/things.js"></script>
 <script src="/ui/app.js"></script>
 </body>

@@ -269,8 +269,8 @@ mod tests {
         assert_eq!(refusal(start(1, 1)), GameError::StoryFaithTooLow);
         set(&s, "UPDATE accounts SET faith_lv = 60");
         assert_eq!(refusal(start(2, 1)), GameError::UnknownStoryBattle);
-        // Announced for a later version.
-        assert_eq!(refusal(start(7, 73)), GameError::UnknownStoryBattle);
+        // Not yet in 1.62.0 (story 7 shipped in 1.62.0).
+        assert_eq!(refusal(start(8, 85)), GameError::UnknownStoryBattle);
         let key = start(1, 1).unwrap();
         assert_eq!(refusal(s.end_story(ACC, key, 0)), GameError::BattleNotWon);
         s.end_story(ACC, key, 9).unwrap();
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(refusal(buy(true, 9999, 1)), GameError::UnknownLimitedStoryItem);
         assert_eq!(refusal(buy(false, 9999, 1)), GameError::UnknownStoryItem);
         assert_eq!(refusal(buy(false, 5, 0)), GameError::InvalidBuyCount);
-        assert_eq!(refusal(s.buy_story(ACC, 7, false, 5, 1)), GameError::UnknownStoryShop);
+        assert_eq!(refusal(s.buy_story(ACC, 8, false, 5, 1)), GameError::UnknownStoryShop);
         let offer = mode_tables().story_shops[&1].normal.iter().find(|o| o.id == 5).unwrap();
         let prices: Vec<_> = offer.price.iter().map(|p| p.times(3).unwrap()).collect();
         let coins = || [7001, 7002, 7003, 7004].map(|id| count_of(&s, id));

@@ -27,7 +27,7 @@ use hw_vfs::AssetVfs;
 pub const DEFAULT_ACCOUNT: &str = "local_commander";
 
 /// Resource version of the supported game build.
-pub const RESOURCE_VERSION: &str = "1.61.1";
+pub const RESOURCE_VERSION: &str = "1.62.0";
 
 /// The mods that are turned on.
 #[derive(Default)]

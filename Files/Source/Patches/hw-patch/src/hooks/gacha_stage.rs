@@ -20,7 +20,12 @@ use crate::crash_guard::{guarded, Fuse, HookGuard};
 use crate::il2cpp::{Il2CppApi, Il2CppDomain, Il2CppMethodInfo};
 use crate::logger;
 
-const ASAGI_TABLE_ID: i32 = 9916;
+/// Mod heroes whose hero-obtain cutscene replaces the native gacha stage with a full-screen
+/// Action Taimanin timeline. Each entry pairs the hero's `HeroID` with its spawned show prefab.
+const CUSTOM_GACHA_STAGES: &[(i32, &str)] = &[
+    (9916, "Asagi_Show_Gacha [Timeline]"),
+    (9917, "Shiranui_Show_Gacha [Timeline]"),
+];
 const HERO_CONTRACT_TYPE: u8 = 0;
 const NO_OFFSET: usize = usize::MAX;
 const MAX_LIST_ITEMS: usize = 32;
@@ -38,8 +43,17 @@ const EFFECT_LOST_MS: u64 = 2000;
 /// Once the reward panel (`Panel_Loot_Get`) closes, the opaque result page fades in within a few
 /// frames. Restore the stage this long after the close so the swap happens behind the result page.
 const RESTORE_AFTER_REWARD_MS: u64 = 350;
-/// The effect prefab the mod spawns for the Action Taimanin scene; it lives under the hero model.
-const EFFECT_NAME: &str = "Asagi_Show_Gacha [Timeline]";
+/// Index into `CUSTOM_GACHA_STAGES` for the cutscene currently being watched (`-1` when none).
+static ACTIVE_STAGE_INDEX: AtomicI32 = AtomicI32::new(-1);
+
+fn stage_index_for(table_id: i32) -> Option<usize> {
+    CUSTOM_GACHA_STAGES.iter().position(|&(id, _)| id == table_id)
+}
+
+fn active_effect_name() -> Option<&'static str> {
+    let idx = ACTIVE_STAGE_INDEX.load(Ordering::Acquire);
+    usize::try_from(idx).ok().and_then(|i| CUSTOM_GACHA_STAGES.get(i).map(|&(_, name)| name))
+}
 /// The camera of the summon scene culls the layer the Action Taimanin prefab sits on and clips its
 /// sky dome at 1000. Both are widened while the custom scene plays and restored afterwards.
 const AT_LAYER: i32 = 1; // layer 0
@@ -892,6 +906,7 @@ unsafe fn release_hold(destroy_effect: bool) {
 unsafe fn stop_watch() {
     restore_camera();
     ACTIVE.store(false, Ordering::Release);
+    ACTIVE_STAGE_INDEX.store(-1, Ordering::Release);
     PHASE2.store(false, Ordering::Release);
     PROTECT_EFFECT.store(false, Ordering::Release);
     GET_PRESSED.store(false, Ordering::Release);
@@ -956,6 +971,12 @@ unsafe fn begin_cutscene(this: *mut c_void) {
     INVERTED.store(inverted, Ordering::Release);
 }
 
+// Keep this guard local. release_hold() calls stop_watch(), which locks the same timer.
+fn effect_loss_expired(timer: &Mutex<Option<Instant>>, now: Instant) -> bool {
+    let Ok(mut gone) = timer.lock() else { return false };
+    now.saturating_duration_since(*gone.get_or_insert(now)) >= Duration::from_millis(EFFECT_LOST_MS)
+}
+
 unsafe fn tick(controller: *mut c_void) {
     if !ACTIVE.load(Ordering::Acquire) {
         return;
@@ -970,7 +991,11 @@ unsafe fn tick(controller: *mut c_void) {
     // The Action Taimanin show prefab lives under the hero model. Once seen it is protected from the
     // timeline's teardown (PrefabControlPlayable disables and destroys its instance when its clip
     // ends) so the night scene and calligraphy can hold the final shot while the player decides.
-    let effect = find_named(EFFECT_NAME);
+    let Some(effect_name) = active_effect_name() else {
+        release_hold(true);
+        return;
+    };
+    let effect = find_named(effect_name);
     if !effect.is_null() {
         EFFECT.store(effect, Ordering::Release);
         PROTECT_EFFECT.store(true, Ordering::Release);
@@ -1000,8 +1025,7 @@ unsafe fn tick(controller: *mut c_void) {
     // stage forever; give the native stage back after a short grace period. Once the reward screen is
     // up the game itself removes the cutscene objects; the reward-close path below handles that.
     if effect.is_null() && SAW_EFFECT.load(Ordering::Acquire) && !REWARD_SHOWN.load(Ordering::Acquire) {
-        let Ok(mut gone) = EFFECT_GONE_AT.lock() else { return };
-        if gone.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(EFFECT_LOST_MS) {
+        if effect_loss_expired(&EFFECT_GONE_AT, Instant::now()) {
             logger::log_line("gacha_stage", "held AT show vanished unexpectedly; restoring the native stage");
             release_hold(false);
             return;
@@ -1078,15 +1102,24 @@ unsafe extern "system" fn detour_prepare(
         }
         let contract_type = *(field::<u8>(target, OFF_TYPE.load(Ordering::Acquire)) as *const u8);
         let table_id = *(field::<i32>(target, OFF_TABLE_ID.load(Ordering::Acquire)) as *const i32);
-        if contract_type != HERO_CONTRACT_TYPE || table_id != ASAGI_TABLE_ID {
+        let stage_idx = if contract_type == HERO_CONTRACT_TYPE {
+            stage_index_for(table_id)
+        } else {
+            None
+        };
+        let Some(stage_idx) = stage_idx else {
             if ACTIVE.load(Ordering::Acquire) && SCENE.load(Ordering::Acquire) == this_ptr {
                 release_hold(true);
             }
             return;
-        }
+        };
         begin_cutscene(this_ptr);
+        ACTIVE_STAGE_INDEX.store(stage_idx as i32, Ordering::Release);
         hide_result_only(this_ptr);
-        logger::log_line("gacha_stage", "Asagi cutscene: hiding the native result badge; watching for the summon stage");
+        logger::log_line(
+            "gacha_stage",
+            &format!("custom gacha cutscene (hero {table_id}): hiding the native result badge; watching for the summon stage"),
+        );
     });
 }
 
@@ -1570,7 +1603,35 @@ pub unsafe fn install(api: &Il2CppApi, dom: *mut Il2CppDomain) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_kunai_effect, is_third_kunai_track, is_whitescreen_child, Quat, Vec3};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn lost_show_releases_timer_before_stage_cleanup() {
+        let timer = Mutex::new(None);
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(super::EFFECT_LOST_MS);
+        assert!(!super::effect_loss_expired(&timer, start));
+        assert!(!super::effect_loss_expired(&timer, deadline - Duration::from_millis(1)));
+        assert!(super::effect_loss_expired(&timer, deadline));
+        *timer.try_lock().expect("stop_watch must be able to reset the timer") = None;
+        assert!(!super::effect_loss_expired(&timer, deadline));
+    }
+
+    use super::{
+        is_kunai_effect, is_third_kunai_track, is_whitescreen_child, stage_index_for,
+        CUSTOM_GACHA_STAGES, Quat, Vec3,
+    };
+
+    #[test]
+    fn custom_gacha_stages_match_asagi_and_shiranui_only() {
+        let asagi = stage_index_for(9916).expect("asagi stage registered");
+        assert_eq!(CUSTOM_GACHA_STAGES[asagi].1, "Asagi_Show_Gacha [Timeline]");
+        let shiranui = stage_index_for(9917).expect("shiranui stage registered");
+        assert_eq!(CUSTOM_GACHA_STAGES[shiranui].1, "Shiranui_Show_Gacha [Timeline]");
+        assert_eq!(stage_index_for(16), None);
+        assert_eq!(stage_index_for(9918), None);
+    }
 
     /// `Transform.get_position` / `get_rotation` return these through a hidden pointer on x64;
     /// the calling convention only works if the layout matches Unity's (three / four floats).

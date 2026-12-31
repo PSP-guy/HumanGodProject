@@ -14,6 +14,9 @@ use crate::value::Value;
 const CAMERA: &str = "Camera Motor_Hero_";
 const LOOK: &str = "lookAt";
 const TARGET: &str = "targetTransform";
+/// Cameras removed from some vanilla hero prefabs in newer game builds (1.62.0 removed
+/// `Camera Motor_Hero_Formation_Info` from `Model_Hero_Pantheri_N01` and `Gulam_N01`).
+const OPTIONAL_CAMERAS: [&str; 1] = ["Formation_Info"];
 
 /// Takes the cameras with these names around the hero, together with what they look at, until they are so many degrees
 /// beside the front. What is seen keeps its place and its size.
@@ -43,9 +46,17 @@ pub(super) fn turn(open: &mut Open, views: &BTreeMap<String, f32>) -> Result<()>
             })?;
         }
     }
-    let unknown: Vec<&str> = views.keys().filter(|name| !known.contains(*name)).map(String::as_str).collect();
+    let unknown = unknown_views(views, &known);
     ensure!(unknown.is_empty(), "模型没有镜头「{}」，有的是：{}", unknown.join("、"), Vec::from_iter(known).join("、"));
     Ok(())
+}
+
+fn unknown_views<'a>(views: &'a BTreeMap<String, f32>, known: &BTreeSet<String>) -> Vec<&'a str> {
+    views
+        .keys()
+        .filter(|name| !known.contains(*name) && !OPTIONAL_CAMERAS.contains(&name.as_str()))
+        .map(String::as_str)
+        .collect()
 }
 
 /// Every object has its place as the first of its parts.
@@ -78,5 +89,14 @@ mod tests {
         assert!(front.0.abs() < 1e-5 && (front.1 - x.hypot(z)).abs() < 1e-5);
         let right = around(x, z, 10_f32.to_radians() - x.atan2(z));
         assert!((side(right.0, right.1) - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn removed_optional_cameras_are_ignored_while_typos_fail() {
+        let known = BTreeSet::from(["BattleChara_Info".into(), "EquipInfo".into(), "Info".into()]);
+        let ok = BTreeMap::from([("Info".into(), 0.0), ("Formation_Info".into(), 0.0), ("BattleChara_Info".into(), 0.0)]);
+        assert!(unknown_views(&ok, &known).is_empty());
+        let bad = BTreeMap::from([("Info".into(), 0.0), ("Formation_Info".into(), 0.0), ("Typo_Cam".into(), 0.0)]);
+        assert_eq!(unknown_views(&bad, &known), vec!["Typo_Cam"]);
     }
 }

@@ -117,17 +117,18 @@ pub fn run(ls: &LauncherState) -> Vec<Check> {
                 (Level::Bad, err)
             } else if hwmi.installed {
                 let ver = hwmi.version.map(|v| format!("（版本 {v}）")).unwrap_or_default();
+                let src = if hwmi.builtin { "已内置" } else { "已就绪" };
                 if !hwmi.enabled {
-                    (Level::Note, format!("已导入{ver}，但当前在启动器中关闭"))
+                    (Level::Note, format!("{src}{ver}，但当前在启动器中关闭"))
                 } else if active == 0 {
-                    (Level::Good, format!("已就绪{ver}，当前未启用任何换装 Mod，启动游戏时不会注入"))
+                    (Level::Good, format!("{src}{ver}，当前未启用任何换装 Mod，启动游戏时不会注入"))
                 } else {
-                    (Level::Good, format!("已就绪{ver}，已启用 {active} 个换装 Mod，开始游戏时自动启动"))
+                    (Level::Good, format!("{src}{ver}，已启用 {active} 个换装 Mod，开始游戏时自动启动"))
                 }
             } else if active > 0 {
-                (Level::Note, format!("已启用 {active} 个 HWMI 换装 Mod，但尚未导入 HWMI 工具包"))
+                (Level::Bad, format!("已启用 {active} 个 HWMI 换装 Mod，但内置 HWMI 组件不完整，请重新解压发布包"))
             } else {
-                (Level::Note, "有 HWMI 换装 Mod，但尚未导入 HWMI 工具包".into())
+                (Level::Note, "内置 HWMI 组件缺失，请从完整发布包重新解压".into())
             };
             all.push(Check { title: "HWMI 换装工具", level, text });
         }

@@ -66,6 +66,19 @@ pub(super) fn use_ticket(
     Ok(vec![save(tx, uid, kind, left, bought, now)?])
 }
 
+/// Adds stage tickets (for example from daily membership rewards), capped at `MAX_TICKETS`.
+pub(super) fn grant_ticket(
+    tx: &Transaction,
+    uid: i64,
+    kind: u8,
+    number: u8,
+    now: i64,
+) -> Result<ContentsTicketData> {
+    let (count, bought) = today(tx, uid, kind, now)?;
+    let next = count.saturating_add(number).min(MAX_TICKETS);
+    save(tx, uid, kind, next, bought, now)
+}
+
 impl NormalizedStore {
     /// Buys one boss ticket. The price rises with every purchase of the day.
     pub fn buy_ticket(&self, account_id: &str, kind: u8) -> Result<(ResultWealthData, ContentsTicketData, u8)> {

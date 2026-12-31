@@ -228,15 +228,18 @@ pub async fn iap_purchase_not_checked(State(state): State<SharedState>) -> ApiRe
 }
 
 pub async fn get_monthly_pay_reward(State(state): State<SharedState>) -> ApiResult {
-    let (changes, memberships) = state.store.claim_memberships(DEFAULT_ACCOUNT)?;
+    let (changes, tickets, memberships) = state.store.claim_memberships(DEFAULT_ACCOUNT)?;
     let next = |id| memberships.iter().find(|m| m.monthly_pay_id == id).map_or(0, |m| m.reward_time);
     let resp = ResponseGetMonthlyPayReward {
         result: ok_result(),
         result_wealth: Some(Box::new(changes.wealth)),
         changed_item_datas: list(changes.items),
-        changed_contents_ticket_datas: Some(Vec::new()),
+        changed_contents_ticket_datas: list(tickets),
         ret_monthly_pay_reward_time1: next(1),
         ret_monthly_pay_reward_time2: next(2),
+        ret_monthly_pay_reward_time3: next(3),
+        ret_monthly_pay_reward_time4: next(4),
+        ret_monthly_pay_reward_time5: next(5),
         ..Default::default()
     };
     Ok(msgpack_response(&resp))

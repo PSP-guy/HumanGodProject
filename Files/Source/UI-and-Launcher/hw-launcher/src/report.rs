@@ -136,9 +136,6 @@ fn describe(ls: &LauncherState, wish: &Wish, crash: Option<&Path>) -> Result<Str
     let mut logs = vec![ls.log_dir().join("launcher.log"), ls.log_dir().join("launcher.prev.log")];
     if let Ok(dir) = process::game_dir(&cfg) {
         logs.extend(process::PATCH_LOGS.map(|name| dir.join(name)));
-        if cfg.bepinex_enabled {
-            logs.push(dir.join(r"BepInEx\LogOutput.log"));
-        }
     }
     if let Some(home) = std::env::var_os("USERPROFILE") {
         let dir = Path::new(&home).join(r"AppData\LocalLow").join(GAME_DATA);

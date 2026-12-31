@@ -14,15 +14,17 @@ use serde_json::Value as Json;
 const KEY: &[u8] = b"GentleManiac";
 /// All languages share this name for their start value.
 const TEXTS: &str = "Localization";
-pub const LANGUAGES: [&str; 9] = [
+pub const LANGUAGES: [&str; 11] = [
     "ChineseSimplified",
     "ChineseTraditional",
     "English",
     "French",
     "German",
     "Japanese",
+    "Portuguese",
     "Russian",
     "Spanish",
+    "Thai",
     "ko-KR",
 ];
 

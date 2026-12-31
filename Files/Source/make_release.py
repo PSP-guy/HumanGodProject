@@ -23,43 +23,49 @@ VERSION = tomllib.loads((SOURCE / "Cargo.toml").read_text(encoding="utf-8"))["wo
 EXE = "HorizonWalkerPS.exe"
 DLL = "Files/Runtime/version.dll"
 MANIFEST = "release.json"
-# All 1,284 assets matched the previous release tree byte-for-byte. Review changes before updating this pin.
-ASSET_SET = "5356e96824886d257db74d57195ca3691b931abe2ffcdb20db08ccd6df1329c0"
-README = r"""地平线行者 启动器
+# All 1,327 assets verified for Steam build 27784849 (1.62.0): +12 item_art, rebuilt 1.62.0 event_pages, and built-in custom HWMI v1.0.1-HWPS.
+ASSET_SET = "074e2eb04870e3dcec3618207714d80753439dbc846af231f8702cf8d20e0b6d"
+README = r"""地平线行者 启动器 / HorizonWalkerPS Launcher
 
-免费声明
+免费声明 / Free & Open-Source Notice
 本工具完全免费开源。如果你是花钱买来的，说明你被骗了，请立刻去退款。
-官方开源地址：https://github.com/PSP-guy/HumanGodProject
-交流反馈 QQ 群：214282545（遇到 Bug 请在启动器导出错误日志发给群里的阿爆）
+This tool is 100% free and open source. If you paid money for it, you were scammed—request a refund immediately!
+官方开源地址 / GitHub: https://github.com/PSP-guy/HumanGodProject
+交流反馈 QQ 群 / Community QQ Group: 214282545（遇到 Bug 请在启动器导出错误日志发给群里的阿爆）
 
-首次运行
-1. 准备已经安装的 Steam 游戏和 WebView2。离线检查和升级本身不需要联网。
-2. 将整个压缩包解压到新的可写目录，例如 D:\HW-New。请保留原压缩包。
-3. 双击 HorizonWalkerPS.exe。找不到游戏时，请手动选择游戏目录。
-4. 点“开始游戏”。Steam 登录、更新和首次运行条件取决于本机环境。
+语言切换 / Language Switch
+点击启动器右上角设置按钮左侧的「中 | EN」即可随时切换简体中文与 English 界面及全量 1.62.0 游戏资料。
+Click "中 | EN" beside the top-right gear button to switch the entire launcher and 1.62.0 game database between Simplified Chinese and English.
 
-离线检查与修复
-在新包目录的 PowerShell 中执行 .\HorizonWalkerPS.exe --verify-package
-提示缺件或版本不符时，保留旧目录，用同一份完整压缩包重新解压到空目录。
-不要混用其他版本的 EXE、DLL 或资源，也不要删除系统文件或关闭安全防护。
-如需停用启动器的在线公告，执行 .\HorizonWalkerPS.exe --offline
+首次运行 / First Launch
+1. 准备已经安装的 Steam 正版《地平线行者》和 WebView2（Win11 自带）。离线检查和升级本身不需要联网。
+   Install the official Steam PC version of Horizon Walker (WebView2 is built into Windows 11).
+2. 将整个压缩包解压到新的可写目录，例如 D:\HW-PS（不要放进 C:\Program Files，并建议保留原压缩包）。
+   Extract the entire ZIP into a new writable folder such as D:\HW-PS (avoid C:\Program Files; keep the original ZIP).
+3. 双击 HorizonWalkerPS.exe。找不到游戏时，请手动选择包含 HorizonWalker.exe 的游戏目录。
+   Run HorizonWalkerPS.exe. If Steam is not auto-detected, choose the folder containing HorizonWalker.exe.
+4. 点“开始游戏” / Click "Start Game".
 
-升级或从损坏目录恢复
-1. 退出游戏、启动器和托盘进程。保留整个旧目录，尤其是 Files\Runtime\data。
-2. 在刚解压的新包目录内打开 PowerShell。将下面的路径换成自己的旧目录和一个尚不存在的新目录。
+离线检查与修复 / Offline Verification & Repair
+在新包目录的 PowerShell 中执行 / Run in PowerShell inside the extracted folder:
+   .\HorizonWalkerPS.exe --verify-package
+提示缺件或版本不符时，保留旧目录，用同一份完整压缩包重新解压到空目录，不要混用不同版本的文件。
+如需停用在线公告与更新检查 / Offline mode:
+   .\HorizonWalkerPS.exe --offline
+
+升级或从损坏目录恢复 / Upgrade or Recover (Keeps Saves & Mods)
+1. 退出游戏、启动器和托盘进程，保留整个旧目录（尤其是 Files\Runtime\data）。
+   Exit the game, launcher, and system tray icon. Keep your old folder intact.
+2. 在刚解压的新包目录内打开 PowerShell，将路径替换为你的旧目录与尚不存在的新目录：
    .\HorizonWalkerPS.exe --upgrade-from "D:\HW-Old" --to "D:\HW-Recovered"
-3. 成功后打开 D:\HW-Recovered\HorizonWalkerPS.exe，核对存档、设置、备份及 Mod。
-   原目录保持不变。要退回旧版，先退出新版，再打开原目录。两份进度不会自动同步。
-4. 中断时保留旧目录，重新运行相同命令。若目标已存在，先检查其中的程序和存档，勿覆盖。
-   未完成的 .hwps-upgrade-* 临时目录不能用于启动。确认新旧数据后再自行清理。
-5. 若旧补丁没有安装记录且被拒绝，请用原启动器的“移除补丁，还原游戏”核对并移除原补丁。
-   来源不明或无法确认时保留原文件，不要强删。
+3. 成功后打开新目录中的 HorizonWalkerPS.exe 核对存档、设置、备份及 Mod；原目录保持不变。
 
-加 Mod 与换装
-打开“Mod”页，点“导入 Mod”选择 .zip / .7z / .rar 压缩包，或点“导入文件夹”选择已解压的目录。
-需要 GameBanana 角色外观换装时，点“导入 HWMI”查看下载链接并导入工具包。
+加 Mod 与内置 HWMI 换装 / Mods & Built-in HWMI Costumes
+打开“Mod”页，点“导入 Mod”选择 .zip / .7z / .rar 压缩包，或点“导入文件夹”选择已解压目录。
+启动器已内置客制稳定版 HWMI（v1.0.1-HWPS），无需再下载原版工具包；直接导入角色外观换装 Mod 即可生效。
+Built-in custom HWMI (v1.0.1-HWPS) is included out of the box—no separate runtime download required.
 所有 Mod 与 HWMI 文件只保存在启动器自己的 Files\Runtime 目录里，不改动 Steam 游戏文件夹。
-覆盖更新时的旧版本会保留在 Files\Runtime\mods_replaced（或 hwmi_mods_replaced）。
+All Mods and HWMI files live strictly inside Files\Runtime; Steam game files remain untouched.
 """
 
 
@@ -88,9 +94,20 @@ def inventory(runtime: Path) -> dict[str, str]:
         regular(path)
         files[path.relative_to(runtime).as_posix()] = digest(path)
 
+    def add_tree(directory: Path) -> None:
+        regular(directory, True)
+        for entry in directory.iterdir():
+            if entry.is_dir():
+                add_tree(entry)
+            else:
+                add(entry)
+
     add(runtime / "assets.pak")
-    for name in ("assets_patch", "event_pages"):
+    for name in ("assets_patch", "event_pages", "hwmi_builtin"):
         directory = runtime / name
+        if name == "hwmi_builtin":
+            add_tree(directory)
+            continue
         regular(directory, True)
         for entry in directory.iterdir():
             if name == "assets_patch":

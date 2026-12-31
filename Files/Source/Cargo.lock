@@ -1297,7 +1297,7 @@ checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
 name = "hw-codegen"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "serde",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "hw-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "rmp-serde",
@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "hw-launcher"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "hw-mods"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "aes",
  "anyhow",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "hw-patch"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cc",
  "minhook",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "hw-server"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "hw-vfs"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "memmap2",

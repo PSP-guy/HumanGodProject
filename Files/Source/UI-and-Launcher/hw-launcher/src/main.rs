@@ -8,6 +8,7 @@ mod checks;
 mod config;
 mod desktop;
 mod hwmi;
+mod i18n;
 mod logging;
 mod mod_zip;
 mod mods;
@@ -148,10 +149,16 @@ fn run() -> Result<()> {
     log_crashes();
 
     let (mut cfg, cfg_notice) = config::load_config(&data_dir.join("launcher_config.json"));
+    desktop::set_english(cfg.is_english());
     cfg.find_game();
     safe_mode::Session::discard_previous(&data_dir, &instance);
     if !args.safe_mode {
         mod_zip::recover(&home)?;
+        if !process::game_running(&cfg).unwrap_or(true) {
+            if let Err(e) = hwmi::ensure_builtin_runtime(&home, cfg.hwmi_require_admin) {
+                tracing::warn!("hwmi builtin sync: {e:#}");
+            }
+        }
     }
     let patch_notice = process::recover_on_start(&home, &cfg);
     let (store, safe, save_notice, backup_notice) = if args.safe_mode {
@@ -246,9 +253,9 @@ fn bind_listener(preferred: u16) -> Result<TcpListener> {
     Ok(listener)
 }
 
-/// Everything but the program lives in `Files/Runtime`; without that folder it is looked for beside the program.
+/// Everything but the program lives in `Files\Runtime`; without that folder it is looked for beside the program.
 fn home_dir(exe_dir: &Path) -> PathBuf {
-    let tidy = exe_dir.join("Files/Runtime");
+    let tidy = exe_dir.join("Files").join("Runtime");
     if tidy.is_dir() {
         tidy
     } else {
@@ -395,7 +402,11 @@ fn open_window(state: LauncherState, instance: &str) -> Result<()> {
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => ask_page = Some(false),
             Event::WindowEvent {
-                event: WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. },
+                event:
+                    WindowEvent::Resized(_)
+                    | WindowEvent::Moved(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Focused(true),
                 ..
             } => fill(with_taskbar),
             Event::UserEvent(command) => match command {
@@ -460,7 +471,11 @@ fn open_window(state: LauncherState, instance: &str) -> Result<()> {
             answer_due = is_asked.then(|| Instant::now() + ANSWER_WAIT);
             leave = !is_asked;
         }
-        let question = "游戏还在运行。关闭启动器后，游戏会断开连接。\n\n确定要关闭吗？";
+        let question = if desktop::is_english() {
+            "The game is still running. Closing the launcher will disconnect the game.\n\nExit anyway?"
+        } else {
+            "游戏还在运行。关闭启动器后，游戏会断开连接。\n\n确定要关闭吗？"
+        };
         if leave && (!state.is_game_running() || desktop::ask_yes_no(question)) {
             exit();
         }
@@ -556,8 +571,8 @@ mod tests {
         let exe_dir = std::env::temp_dir().join(format!("hw_home_{}", std::process::id()));
         fs::create_dir_all(&exe_dir).unwrap();
         assert_eq!(home_dir(&exe_dir), exe_dir);
-        fs::create_dir_all(exe_dir.join("Files/Runtime")).unwrap();
-        assert_eq!(home_dir(&exe_dir), exe_dir.join("Files/Runtime"));
+        fs::create_dir_all(exe_dir.join("Files").join("Runtime")).unwrap();
+        assert_eq!(home_dir(&exe_dir), exe_dir.join("Files").join("Runtime"));
         fs::remove_dir_all(&exe_dir).unwrap();
     }
 

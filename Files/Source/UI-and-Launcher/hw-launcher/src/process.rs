@@ -30,9 +30,9 @@ pub(crate) mod preflight;
 mod recovery;
 
 const STEAM_APP_ID: &str = "3279780";
-/// Steam builds the data and hooks were checked against: game versions 1.61.1 and 1.61.3.
-/// The code of the two is the same: their IL2CPP dumps differ in one generated class name.
-const SUPPORTED_BUILDS: [&str; 2] = ["27462420", "27643473"];
+/// Steam builds the data and hooks were checked against: game versions 1.61.1, 1.61.3 and 1.62.0.
+/// All 21 hooks and 565 DTOs match across these builds; 1.62.0 updates tables, event_pages and schema.
+const SUPPORTED_BUILDS: [&str; 3] = ["27462420", "27643473", "27784849"];
 const PATCH_DLL: &str = "version.dll";
 const PATCH_INI: &str = "hw_patch.ini";
 /// Of this start of the game and of the one before.
@@ -169,7 +169,12 @@ pub fn recover_on_start(home: &Path, cfg: &LauncherConfig) -> Option<String> {
 }
 
 pub fn uninstall_patch(home: &Path, cfg: &LauncherConfig) -> Result<String> {
-    remove_files(home, &game_dir(cfg)?)
+    let dir = game_dir(cfg)?;
+    let msg = remove_files(home, &dir)?;
+    if let Err(e) = crate::hwmi::sync_gpu_preference(home, &dir, false) {
+        tracing::warn!("hwmi gpu preference restore: {e:#}");
+    }
+    Ok(msg)
 }
 
 fn remove_files(home: &Path, dir: &Path) -> Result<String> {
@@ -180,9 +185,9 @@ fn remove_files(home: &Path, dir: &Path) -> Result<String> {
 }
 
 /// An edited INI blocks deployment, but the player can still remove a verified DLL.
-pub fn patch_status(home: &Path, dir: &Path, cfg: &LauncherConfig) -> (bool, Result<()>) {
+pub fn patch_status(home: &Path, dir: &Path, _cfg: &LauncherConfig) -> (bool, Result<()>) {
     match ownership::Files::inspect(home, dir) {
-        Ok(files) => (files.installed(), files.check_install(cfg.bepinex_enabled).map(|_| ())),
+        Ok(files) => (files.installed(), files.check_install(false).map(|_| ())),
         Err(e) => (false, Err(e)),
     }
 }
@@ -231,8 +236,12 @@ pub fn launch_game(
     let _pins = location::validate(&dir)?;
     check_logs(&dir)?;
     deploy_patch(home, cfg, active_port)?;
+    let arming_hwmi = crate::hwmi::will_arm(home, cfg);
+    if let Err(e) = crate::hwmi::sync_gpu_preference(home, &dir, arming_hwmi) {
+        tracing::warn!("hwmi gpu preference sync: {e:#}");
+    }
     // Release the borderless-fullscreen launcher surface before arming HWMI so DWM flip queues never collide.
-    let minimized = if crate::hwmi::will_arm(home, cfg) && window.minimize() {
+    let minimized = if arming_hwmi && window.minimize() {
         std::thread::sleep(Duration::from_millis(180));
         true
     } else {
@@ -536,7 +545,6 @@ mod tests {
             fs::write(root.join("app").join(PATCH_DLL), mock_dll(1)).unwrap();
             let cfg = LauncherConfig {
                 game_dir: root.join("game").to_string_lossy().into_owned(),
-                bepinex_enabled: false,
                 ..Default::default()
             };
             Self { root, cfg }

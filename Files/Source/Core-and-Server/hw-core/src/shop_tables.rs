@@ -200,6 +200,16 @@ impl Ware {
         Self(WareKind::Item, id, amount)
     }
 
+    /// Stage ticket kind and count when this line grants a contents ticket (1.62.0 monthly passes).
+    pub fn ticket(self) -> Option<(u8, u8)> {
+        match self {
+            Self(WareKind::Ticket, id, amount) if amount > 0 => {
+                Some((u8::try_from(id).ok()?, u8::try_from(amount).ok()?))
+            }
+            _ => None,
+        }
+    }
+
     /// What `times` purchases hand out. `None` for an impossible amount or for stage tickets, which
     /// only two expired event offers sold.
     pub fn times(self, times: i32) -> Option<Good> {
@@ -227,7 +237,7 @@ mod tests {
     #[test]
     fn everything_on_sale_exists_in_the_game() {
         let t = shop_tables();
-        assert_eq!((t.shop_items.len(), t.limited_items.len(), t.packs.len()), (37, 238, 440));
+        assert_eq!((t.shop_items.len(), t.limited_items.len(), t.packs.len()), (37, 241, 455));
         let items = t.shop_items.values().chain(t.limited_items.values()).map(|i| i.good);
         let packs = t.packs.values().flat_map(|p| p.goods.iter().chain(&p.first)).copied();
         let monthly = t.monthly_pays.iter().flat_map(|m| m.now.iter().chain(&m.daily)).copied();
@@ -263,9 +273,10 @@ mod tests {
     fn effects_without_an_implementation_are_not_sold() {
         let effect = |id| shop_tables().pack(id).unwrap().effect();
         assert_eq!(effect(2), PackEffect::MonthlyPay(2));
+        assert_eq!(effect(302), PackEffect::MonthlyPay(3));
         assert_eq!(effect(4), PackEffect::None);
         assert_eq!(
-            (effect(16), effect(207), effect(302)),
+            (effect(16), effect(207), effect(263)),
             (PackEffect::Unsupported, PackEffect::Unsupported, PackEffect::Unsupported)
         );
     }

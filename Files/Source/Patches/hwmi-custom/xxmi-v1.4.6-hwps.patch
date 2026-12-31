@@ -1,0 +1,233 @@
+diff --git a/DirectX11/DirectX11.rc b/DirectX11/DirectX11.rc
+index 55d3e8c..28f8420 100644
+--- a/DirectX11/DirectX11.rc
++++ b/DirectX11/DirectX11.rc
+@@ -80,7 +80,7 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "FileDescription",  "XXMI DLL (3Dmigoto) - d3d11.dll\0"
++            VALUE "FileDescription",  "3Dmigoto - d3d11.dll (HWPS Custom v1.4.6)\0"
+             VALUE "FileVersion",      VER_FILE_VERSION_STR "\0"
+             VALUE "InternalName",     "d3d11.dll\0"
+             VALUE "LegalCopyright",   VER_COPYRIGHT_STR "\0"
+diff --git a/DirectX11/HackerSwapChain.cpp b/DirectX11/HackerSwapChain.cpp
+index 5309b28..9c99aba 100644
+--- a/DirectX11/HackerSwapChain.cpp
++++ b/DirectX11/HackerSwapChain.cpp
+@@ -475,10 +475,10 @@ HRESULT STDMETHODCALLTYPE HackerSwapChain::Present(UINT SyncInterval, UINT Flags
+ 
+ 	on_present(Flags);
+ 
+-	assert(!g_in_dxgi_runtime);
++	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
+ 	g_in_dxgi_runtime = true;
+ 	HRESULT hr = _orig->Present(SyncInterval, Flags);
+-	g_in_dxgi_runtime = false;
++	g_in_dxgi_runtime = was_in_dxgi_runtime;
+ 
+ 	on_finish_present(hr, Flags);
+ 
+@@ -783,25 +783,20 @@ HRESULT STDMETHODCALLTYPE HackerSwapChain::GetCoreWindow(REFIID refiid, void** p
+ 
+ HRESULT STDMETHODCALLTYPE HackerSwapChain::Present1(UINT SyncInterval, UINT PresentFlags, const DXGI_PRESENT_PARAMETERS* pPresentParameters)
+ {
+-	gLogDebug = true;
+-
+ 	LogDebug("HackerSwapChain::Present1(%s@%p) called\n", type_name(this), this);
+ 	LogDebug("  SyncInterval = %d\n", SyncInterval);
+ 	LogDebug("  Flags = %d\n", PresentFlags);
+ 
+ 	on_present(PresentFlags);
+ 
+-	assert(!g_in_dxgi_runtime);
++	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
+ 	g_in_dxgi_runtime = true;
+ 	HRESULT hr = _orig->Present1(SyncInterval, PresentFlags, pPresentParameters);
+-	g_in_dxgi_runtime = false;
+-
++	g_in_dxgi_runtime = was_in_dxgi_runtime;
+ 
+ 	on_finish_present(hr, PresentFlags);
+ 
+ 	LogDebug("  returns %x\n", hr);
+-
+-	gLogDebug = false;
+ 	return hr;
+ }
+ 
+@@ -972,10 +967,10 @@ HRESULT STDMETHODCALLTYPE HackerSwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE
+ 	LogInfo("HackerSwapChain3::SetColorSpace1(%s@%p) called\n", type_name(this), this);
+ 	assert(_interface_version >= 3);
+ 
+-	assert(!g_in_dxgi_runtime);
++	const bool was_in_dxgi_runtime = g_in_dxgi_runtime;
+ 	g_in_dxgi_runtime = true;
+ 	HRESULT hr = static_cast<IDXGISwapChain3*>(_orig)->SetColorSpace1(ColorSpace);
+-	g_in_dxgi_runtime = false;
++	g_in_dxgi_runtime = was_in_dxgi_runtime;
+ 
+ 	LogInfo("  ColorSpace = %d\n", (int)ColorSpace);
+ 
+diff --git a/DirectX11/d3d11.cpp b/DirectX11/d3d11.cpp
+index 524bbb6..5bf2eb7 100644
+--- a/DirectX11/d3d11.cpp
++++ b/DirectX11/d3d11.cpp
+@@ -11,8 +11,52 @@
+ #include "hook_manager.hpp"
+ //#include "addon_manager.hpp"
+ 
++#include <intrin.h>
++
+ #include "HackerDevice.h"
+ 
++// HWPS Custom: Avoid wrapping auxiliary D3D11 devices created by Windows Media Foundation / DXVA / DComp
++// (used by Unity video playback on Title/Gacha screens), which can deadlock DXGI Flip Queue on Win11 + Optimus.
++static bool is_auxiliary_video_caller(void* ret_addr)
++{
++	if (ret_addr == nullptr)
++		return false;
++	HMODULE caller = nullptr;
++	if (!GetModuleHandleExW(
++			GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++			reinterpret_cast<LPCWSTR>(ret_addr),
++			&caller) ||
++		caller == nullptr)
++	{
++		return false;
++	}
++	wchar_t path[MAX_PATH] = {};
++	const DWORD len = GetModuleFileNameW(caller, path, MAX_PATH);
++	if (len == 0 || len >= MAX_PATH)
++		return false;
++	const wchar_t* name = wcsrchr(path, L'\\');
++	name = name ? name + 1 : path;
++	static constexpr const wchar_t* kVideoModules[] = {
++		L"mfplat.dll",
++		L"mfcore.dll",
++		L"mfreadwrite.dll",
++		L"mfsvr.dll",
++		L"msmpeg2vdec.dll",
++		L"evr.dll",
++		L"dxva2.dll",
++		L"d2d1.dll",
++		L"dcomp.dll",
++		L"mfmp4srcsnk.dll",
++		L"mfasfsrcsnk.dll",
++	};
++	for (const wchar_t* mod : kVideoModules)
++	{
++		if (_wcsicmp(name, mod) == 0)
++			return true;
++	}
++	return false;
++}
++
+  // Only where _DEBUG_LAYER=1, typically debug builds.  Set the flags to
+  // enable GPU debugging.  This makes the GPU dramatically slower but can
+  // catch bogus setup or bad calls to the GPU environment.
+@@ -57,6 +101,21 @@ static void ShowDebugInfo(ID3D11Device* origDevice)
+ 
+ extern thread_local bool g_in_dxgi_runtime;
+ 
++static HRESULT D3D11CreateDeviceAndSwapChainImpl(
++	IDXGIAdapter *pAdapter,
++	D3D_DRIVER_TYPE DriverType,
++	HMODULE Software,
++	UINT Flags,
++	const D3D_FEATURE_LEVEL *pFeatureLevels,
++	UINT FeatureLevels,
++	UINT SDKVersion,
++	const DXGI_SWAP_CHAIN_DESC *pSwapChainDesc,
++	IDXGISwapChain **ppSwapChain,
++	ID3D11Device **ppDevice,
++	D3D_FEATURE_LEVEL *pFeatureLevel,
++	ID3D11DeviceContext **ppImmediateContext,
++	void *caller_ret);
++
+ extern "C" HRESULT WINAPI D3D11CreateDevice(IDXGIAdapter *pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags, const D3D_FEATURE_LEVEL *pFeatureLevels, UINT FeatureLevels, UINT SDKVersion, ID3D11Device **ppDevice, D3D_FEATURE_LEVEL *pFeatureLevel, ID3D11DeviceContext **ppImmediateContext)
+ {
+ 	if (g_in_dxgi_runtime)
+@@ -73,10 +132,15 @@ extern "C" HRESULT WINAPI D3D11CreateDevice(IDXGIAdapter *pAdapter, D3D_DRIVER_T
+ 	reshade::log::message(reshade::log::level::info, "> Passing on to D3D11CreateDeviceAndSwapChain:");
+ 
+ 	// The D3D runtime does this internally anyway, so to avoid duplicate hooks, always pass on to D3D11CreateDeviceAndSwapChain
+-	return D3D11CreateDeviceAndSwapChain(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, nullptr, nullptr, ppDevice, pFeatureLevel, ppImmediateContext);
++	return D3D11CreateDeviceAndSwapChainImpl(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, nullptr, nullptr, ppDevice, pFeatureLevel, ppImmediateContext, _ReturnAddress());
+ }
+ 
+ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags, const D3D_FEATURE_LEVEL *pFeatureLevels, UINT FeatureLevels, UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC *pSwapChainDesc, IDXGISwapChain **ppSwapChain, ID3D11Device **ppDevice, D3D_FEATURE_LEVEL *pFeatureLevel, ID3D11DeviceContext **ppImmediateContext)
++{
++	return D3D11CreateDeviceAndSwapChainImpl(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext, _ReturnAddress());
++}
++
++static HRESULT D3D11CreateDeviceAndSwapChainImpl(IDXGIAdapter *pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags, const D3D_FEATURE_LEVEL *pFeatureLevels, UINT FeatureLevels, UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC *pSwapChainDesc, IDXGISwapChain **ppSwapChain, ID3D11Device **ppDevice, D3D_FEATURE_LEVEL *pFeatureLevel, ID3D11DeviceContext **ppImmediateContext, void *caller_ret)
+ {
+ 	const auto trampoline = reshade::hooks::call(D3D11CreateDeviceAndSwapChain);
+ 
+@@ -94,6 +158,20 @@ extern "C" HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *pAdapter,
+ 		return trampoline(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+ 	}
+ 
++	// HWPS Custom: Pass through auxiliary Windows Media Foundation / video devices unmodified.
++	if (((Flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) != 0 && pSwapChainDesc == nullptr) || is_auxiliary_video_caller(caller_ret)) {
++		reshade::log::message(reshade::log::level::info, "HWPS: Passing through auxiliary video/media D3D11 device (Flags = %#x).", Flags);
++		LogInfo("   HWPS: Passing through auxiliary video/media D3D11 device (Flags=%#x)\n", Flags);
++		com_ptr<DXGIAdapter> raw_adapter_proxy;
++		if (pAdapter && SUCCEEDED(pAdapter->QueryInterface(&raw_adapter_proxy)))
++			pAdapter = raw_adapter_proxy->_orig;
++		const bool was_in_dxgi = g_in_dxgi_runtime;
++		g_in_dxgi_runtime = true;
++		const HRESULT video_hr = trampoline(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
++		g_in_dxgi_runtime = was_in_dxgi;
++		return video_hr;
++	}
++
+ 	reshade::log::message(
+ 		reshade::log::level::info,
+ 		"Redirecting D3D11CreateDeviceAndSwapChain(pAdapter = %p, DriverType = %d, Software = %p, Flags = %#x, pFeatureLevels = %p, FeatureLevels = %u, SDKVersion = %u, pSwapChainDesc = %p, ppSwapChain = %p, ppDevice = %p, pFeatureLevel = %p, ppImmediateContext = %p) ...",
+diff --git a/DirectX11/dxgi.cpp b/DirectX11/dxgi.cpp
+index b49f43c..ecac0f2 100644
+--- a/DirectX11/dxgi.cpp
++++ b/DirectX11/dxgi.cpp
+@@ -542,6 +542,13 @@ reshade::api::device_api get_device_proxy_d3dx(IUnknown*& device, com_ptr<IUnkno
+ 	if (com_ptr<ID3D11Device> device_d3d11_orig;
+ 		SUCCEEDED(device->QueryInterface(&device_d3d11_orig)))
+ 	{
++		// HWPS Custom: Never lazily wrap auxiliary video-support D3D11 devices (WMF / DXVA).
++		if ((device_d3d11_orig->GetCreationFlags() & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) != 0)
++		{
++			reshade::log::message(reshade::log::level::info, "    HWPS: Skipping video-support D3D11Device.");
++			return static_cast<reshade::api::device_api>(0);
++		}
++
+ 		com_ptr<IDXGIDevice1> dxgi_device;
+ 		HRESULT hr = device_d3d11_orig->QueryInterface(&dxgi_device);
+ 		if (FAILED(hr)) {
+diff --git a/Injector/Injector.vcxproj b/Injector/Injector.vcxproj
+index 477b9cf..6a89c35 100755
+--- a/Injector/Injector.vcxproj
++++ b/Injector/Injector.vcxproj
+@@ -227,6 +227,7 @@
+       <Optimization>MaxSpeed</Optimization>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <IntrinsicFunctions>true</IntrinsicFunctions>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <SDLCheck>true</SDLCheck>
+       <AdditionalIncludeDirectories>$(SolutionDir)</AdditionalIncludeDirectories>
+diff --git a/vcpkg-overlays/triplets/x64-windows-static.cmake b/vcpkg-overlays/triplets/x64-windows-static.cmake
+index d2d9d6d..c62823c 100644
+--- a/vcpkg-overlays/triplets/x64-windows-static.cmake
++++ b/vcpkg-overlays/triplets/x64-windows-static.cmake
+@@ -9,6 +9,10 @@ if(PORT STREQUAL "directxtk")
+     set(VCPKG_CMAKE_CONFIGURE_OPTIONS
+         "-DBUILD_XAUDIO_WIN10=ON"
+     )
++elseif(PORT STREQUAL "directxtex")
++    set(VCPKG_CMAKE_CONFIGURE_OPTIONS
++        "-DBC_USE_OPENMP=OFF"
++    )
+ elseif(PORT STREQUAL "pcre2")
+     set(VCPKG_CMAKE_CONFIGURE_OPTIONS
+         "-DPCRE2_BUILD_PCRE2_8=ON"

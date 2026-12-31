@@ -85,7 +85,7 @@ impl Package {
         let runtime = dir.join("Files/Runtime");
         let _runtime = directory_handle(&runtime)?;
         let mut count = 0;
-        for name in ["assets_patch", "event_pages"] {
+        for name in ["assets_patch", "event_pages", "hwmi_builtin"] {
             walk(&runtime.join(name), &mut |path| {
                 let relative = path.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
                 let expected = package.files.get(&relative).with_context(|| format!("多余的资源文件 {relative}"))?;

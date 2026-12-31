@@ -1247,7 +1247,7 @@ mod tests {
         let shown = progress();
         let won = before.stages.iter().filter(|x| x.complete_basic_goal == 1).count();
         assert!(shown[0].0 > 0 && shown[0].0 + shown[1].0 == won, "{shown:?}");
-        assert!([shown[0].1, shown[1].1, shown[2].1] == [8, 8, 14], "{shown:?}");
+        assert!([shown[0].1, shown[1].1, shown[2].1] == [16, 16, 14], "{shown:?}");
         choose(Some(ID), true);
         assert_eq!(progress(), shown.map(|p| (0, p.1)));
         let fresh = state(&s);

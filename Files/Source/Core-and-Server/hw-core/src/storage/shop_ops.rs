@@ -7,17 +7,19 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::dto::{
-    HeroAccessoryData, LimitedShopItemInfo, NormalShopInfo, ShopInAppPurchaseData, ShopInAppSelectPackageGroupData,
-    ShopLimitedInAppItemData, ShopMonthlyPayData, SpawnShopInfo, SpawnShopSlot,
+    ContentsTicketData, HeroAccessoryData, LimitedShopItemInfo, NormalShopInfo, ShopInAppPurchaseData,
+    ShopInAppSelectPackageGroupData, ShopLimitedInAppItemData, ShopMonthlyPayData, SpawnShopInfo, SpawnShopSlot,
 };
 use crate::game_error::GameError;
 use crate::mission_tables::mission_tables;
 use crate::random;
 use crate::reset_clock::{next_daily_reset_ms, Reset, DAY_MS};
 use crate::shop_tables::{shop_tables, signed_count, Pack, PackEffect, Shop, ShopItem, Ware};
+use crate::stage_tables::stage_tables;
 use crate::storage::ledger::{self, Changes, Good};
 use crate::storage::minigame_ops;
 use crate::storage::pass_ops::is_bought;
+use crate::storage::ticket_ops;
 use crate::storage::{now_ms, NormalizedStore};
 
 const MEMBERSHIP_MS: i64 = 30 * DAY_MS;
@@ -469,20 +471,34 @@ impl NormalizedStore {
         Ok(PackSale { pack_id, sale: Sale { changes, bought }, membership, season_id, group })
     }
 
-    /// Today's crystals of every active membership, once a day.
-    pub fn claim_memberships(&self, account_id: &str) -> Result<(Changes, Vec<ShopMonthlyPayData>)> {
+    /// Today's crystals, items and stage tickets of every active membership, once a day.
+    pub fn claim_memberships(
+        &self,
+        account_id: &str,
+    ) -> Result<(Changes, Vec<ContentsTicketData>, Vec<ShopMonthlyPayData>)> {
         let uid = self.shop_uid(account_id)?;
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
         let now = now_ms();
         let next = next_daily_reset_ms(now);
         let mut goods = Vec::new();
+        let mut ticket_grants: BTreeMap<u8, u8> = BTreeMap::new();
         for m in memberships(&tx, uid)? {
             // A claim time more than a day away means the clock was set back.
             let waiting = now < m.reward_time && m.reward_time <= next;
             let row = shop_tables().monthly_pays.iter().find(|p| p.id == m.monthly_pay_id);
             if let (true, false, Some(row)) = (m.expire_time > now, waiting, row) {
-                goods.extend(wares(&row.daily, 1)?);
+                for &ware in &row.daily {
+                    if let Some((kind, add)) = ware.ticket() {
+                        if !stage_tables().tickets.contains_key(&kind) {
+                            return Err(GameError::InvalidBuyCount.into());
+                        }
+                        let entry = ticket_grants.entry(kind).or_insert(0);
+                        *entry = entry.saturating_add(add);
+                    } else {
+                        goods.push(ware.times(1).ok_or(GameError::InvalidBuyCount)?);
+                    }
+                }
                 super::write_one(
                     &tx,
                     "UPDATE monthly_pays SET next_reward_at_ms = ?1 WHERE uid = ?2 AND pay_id = ?3",
@@ -490,13 +506,17 @@ impl NormalizedStore {
                 )?;
             }
         }
-        if goods.is_empty() {
+        if goods.is_empty() && ticket_grants.is_empty() {
             return Err(GameError::NoMembershipReward.into());
         }
         let changes = ledger::grant(&tx, uid, &goods)?;
+        let mut tickets = Vec::with_capacity(ticket_grants.len());
+        for (kind, add) in ticket_grants {
+            tickets.push(ticket_ops::grant_ticket(&tx, uid, kind, add, now)?);
+        }
         let after = memberships(&tx, uid)?;
         tx.commit()?;
-        Ok((changes, after))
+        Ok((changes, tickets, after))
     }
 }
 
@@ -698,13 +718,26 @@ mod tests {
             s.finish_pack_order(ACC, order).unwrap()
         };
         let first = buy(2);
-        assert_eq!(first.sale.changes.wealth.changed_cash, 200);
-        let (changes, _) = s.claim_memberships(ACC).unwrap();
-        assert_eq!(changes.wealth.changed_cash_free, 40);
+        assert_eq!(first.sale.changes.wealth.changed_cash, 300);
+        let (changes, tickets, _) = s.claim_memberships(ACC).unwrap();
+        assert_eq!(changes.wealth.changed_cash_free, 50);
+        assert_eq!(
+            tickets.iter().map(|t| (t.contents_ticket_type, t.count)).collect::<Vec<_>>(),
+            vec![(1, 4), (2, 4)]
+        );
         assert_eq!(code(s.claim_memberships(ACC)), GameError::NoMembershipReward);
         let again = buy(2).membership.unwrap();
         assert_eq!(again.expire_time, first.membership.unwrap().expire_time + MEMBERSHIP_MS);
         assert_eq!(code(s.claim_memberships(ACC)), GameError::NoMembershipReward, "buying again is not a second day");
+        let third = buy(302);
+        assert_eq!(third.sale.changes.wealth.changed_cash, 300);
+        let (changes3, tickets3, _) = s.claim_memberships(ACC).unwrap();
+        assert_eq!((changes3.wealth.changed_gold, changes3.wealth.changed_cash_free), (30_000, 50));
+        assert_eq!(changes3.items.iter().map(|i| (i.item_table_id, i.changed_count)).collect::<Vec<_>>(), vec![(501, 1)]);
+        assert_eq!(
+            tickets3.iter().map(|t| (t.contents_ticket_type, t.count)).collect::<Vec<_>>(),
+            vec![(1, 5), (2, 5)]
+        );
         sql(s, "UPDATE monthly_pays SET next_reward_at_ms = 1");
         assert!(s.claim_memberships(ACC).is_ok());
         sql(s, "UPDATE monthly_pays SET next_reward_at_ms = 1, expire_at_ms = 1");

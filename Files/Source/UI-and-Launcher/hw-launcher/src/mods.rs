@@ -141,11 +141,11 @@ pub enum Presence {
 #[derive(Serialize)]
 pub struct InSave {
     #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    name: String,
-    presence: Presence,
+    pub(crate) id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) presence: Presence,
     /// Such as "服装 1".
-    things: Vec<String>,
+    pub(crate) things: Vec<String>,
 }
 
 /// Which mods a save has things of, those that are on first.
@@ -192,25 +192,25 @@ pub fn in_save(ls: &LauncherState, mut found: ModThings) -> Vec<InSave> {
 
 #[derive(Serialize)]
 pub struct ModView {
-    id: String,
-    name: String,
-    version: String,
-    author: String,
-    description: String,
-    is_on: bool,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) author: String,
+    pub(crate) description: String,
+    pub(crate) is_on: bool,
     /// Why it cannot be used.
-    problem: Option<String>,
-    notes: Vec<String>,
+    pub(crate) problem: Option<String>,
+    pub(crate) notes: Vec<String>,
     /// What it brings, such as "服装 1".
-    content: Vec<String>,
-    has_cover: bool,
+    pub(crate) content: Vec<String>,
+    pub(crate) has_cover: bool,
 }
 
 #[derive(Serialize)]
 pub struct ModList {
-    mods: Vec<ModView>,
+    pub(crate) mods: Vec<ModView>,
     /// Why none of them can be used.
-    problem: Option<String>,
+    pub(crate) problem: Option<String>,
 }
 
 impl ModList {

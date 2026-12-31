@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn everything_exists_in_the_game() {
         let t = mode_tables();
-        assert_eq!((t.story_battles.len(), t.story_shops.len()), (72, 6));
+        assert_eq!((t.story_battles.len(), t.story_shops.len()), (84, 7));
         let mut wares = Vec::new();
         for offer in t.story_shops.values().flat_map(|s| s.limited.iter().chain(&s.normal)) {
             assert!(!offer.price.is_empty(), "nothing in these shops is free");

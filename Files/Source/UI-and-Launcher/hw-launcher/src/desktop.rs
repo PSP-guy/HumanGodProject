@@ -1,8 +1,10 @@
 //! Native Windows pieces: message boxes, file dialogs, the window and the single-instance lock.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, RECT, WPARAM};
@@ -13,16 +15,26 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, IFileDialog, ITaskbarList2, TaskbarList, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-    SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileDialog, ILCreateFromPathW, ILFree, ITaskbarList2, SHOpenFolderAndSelectItems,
+    ShellExecuteW, TaskbarList, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowExW, FindWindowW, GetWindowRect, IsIconic, MessageBoxW, RegisterWindowMessageW,
     SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ASFW_ANY, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK,
-    MB_SETFOREGROUND, MB_YESNO, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER,
+    MB_SETFOREGROUND, MB_YESNO, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNORMAL,
 };
 
 pub const WINDOW_TITLE: &str = "地平线行者 启动器";
+
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+pub fn set_english(is_en: bool) {
+    ENGLISH.store(is_en, Ordering::Relaxed);
+}
+
+pub fn is_english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
 
 fn window() -> Option<HWND> {
     // SAFETY: the string outlives the call.
@@ -69,8 +81,8 @@ pub fn clear_fullscreen_mark(window: isize) {
     }
 }
 
-/// Lets the window fill its screen. It covers the taskbar, unless `with_taskbar`: Windows shows it again as soon as the
-/// window leaves its place free, and one that hides by itself comes up when the last line of the screen is free.
+/// Lets the window fill its screen. It covers the taskbar, unless `with_taskbar`: releasing the fullscreen mark and
+/// freeing just 2 bottom pixels lets Windows draw the taskbar over the bottom edge without shrinking the whole page.
 pub fn fill_screen(window: isize, with_taskbar: bool) {
     let window = HWND(window as _);
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -81,8 +93,8 @@ pub fn fill_screen(window: isize, with_taskbar: bool) {
         {
             return;
         }
-        let (all, free) = (info.rcMonitor, info.rcWork);
-        let wanted = RECT { bottom: if with_taskbar { free.bottom.min(all.bottom - 2) } else { all.bottom }, ..all };
+        let all = info.rcMonitor;
+        let wanted = RECT { bottom: if with_taskbar { all.bottom - 2 } else { all.bottom }, ..all };
         if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
             let _ = taskbar.HrInit();
             let _ = taskbar.MarkFullscreenWindow(window, !with_taskbar);
@@ -123,35 +135,56 @@ unsafe fn show_dialog(what: Pick) -> windows::core::Result<Option<PathBuf>> {
         _ => CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?,
     };
     let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
-    let filter = [COMDLG_FILTERSPEC { pszName: w!("存档文件"), pszSpec: w!("*.db") }];
+    let en = is_english();
+    let filter = [COMDLG_FILTERSPEC {
+        pszName: if en { w!("Save Files") } else { w!("存档文件") },
+        pszSpec: w!("*.db"),
+    }];
     match what {
         Pick::Folder => {
             options |= FOS_PICKFOLDERS;
-            dialog.SetTitle(w!("选择游戏所在的文件夹"))?;
+            dialog.SetTitle(if en { w!("Select game folder") } else { w!("选择游戏所在的文件夹") })?;
         }
         Pick::OpenSave => dialog.SetFileTypes(&filter)?,
         Pick::OpenMod => {
-            dialog.SetTitle(w!("选择 Mod 或 HWMI 压缩包"))?;
+            dialog.SetTitle(if en { w!("Select Mod or HWMI archive") } else { w!("选择 Mod 或 HWMI 压缩包") })?;
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-                pszName: w!("Mod 压缩包 (*.zip;*.7z;*.rar)"),
+                pszName: if en {
+                    w!("Mod Archives (*.zip;*.7z;*.rar)")
+                } else {
+                    w!("Mod 压缩包 (*.zip;*.7z;*.rar)")
+                },
                 pszSpec: w!("*.zip;*.7z;*.rar"),
             }])?;
         }
         Pick::OpenModFolder => {
             options |= FOS_PICKFOLDERS;
-            dialog.SetTitle(w!("选择已解压的 Mod 或 HWMI 文件夹"))?;
+            dialog.SetTitle(if en {
+                w!("Select extracted Mod or HWMI folder")
+            } else {
+                w!("选择已解压的 Mod 或 HWMI 文件夹")
+            })?;
         }
         Pick::OpenHwmiRuntime => {
-            dialog.SetTitle(w!("选择 HWMI 换装工具压缩包（.zip / .7z / .rar）"))?;
+            dialog.SetTitle(if en {
+                w!("Select HWMI runtime archive (.zip / .7z / .rar)")
+            } else {
+                w!("选择 HWMI 换装工具压缩包（.zip / .7z / .rar）")
+            })?;
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-                pszName: w!("HWMI 工具压缩包 (*.zip;*.7z;*.rar)"),
+                pszName: if en {
+                    w!("HWMI Archives (*.zip;*.7z;*.rar)")
+                } else {
+                    w!("HWMI 工具压缩包 (*.zip;*.7z;*.rar)")
+                },
                 pszSpec: w!("*.zip;*.7z;*.rar"),
             }])?;
         }
         Pick::StoreSave(name) => {
             dialog.SetFileTypes(&filter)?;
             dialog.SetDefaultExtension(w!("db"))?;
-            dialog.SetFileName(&HSTRING::from(name))?;
+            let suggested = if en && name == "地平线行者存档.db" { "HorizonWalker_Save.db" } else { name };
+            dialog.SetFileName(&HSTRING::from(suggested))?;
         }
     }
     dialog.SetOptions(options)?;
@@ -164,13 +197,68 @@ unsafe fn show_dialog(what: Pick) -> windows::core::Result<Option<PathBuf>> {
     Ok(Some(PathBuf::from(text.to_os_string())))
 }
 
-/// Opens the folder of a file with the file selected, or a folder itself.
+/// Converts any mixed-slash or verbatim (`\\?\`) path into a clean Win32 backslash path that Windows Explorer accepts.
+pub(crate) fn normalize_explorer_path(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy();
+    let stripped = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        text.into_owned()
+    };
+    PathBuf::from(stripped.replace('/', "\\"))
+}
+
+/// Opens the folder of a file with the file selected, or opens a folder itself, bringing Explorer to the foreground.
 pub fn show_in_explorer(path: &Path) -> std::io::Result<()> {
-    let mut explorer = Command::new("explorer.exe");
-    if path.is_file() {
-        explorer.arg("/select,");
+    let clean = normalize_explorer_path(path);
+    let wide = HSTRING::from(clean.as_os_str());
+    // SAFETY: Win32 Shell / COM calls on a worker thread; all allocations are freed before returning.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let com_inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        if let Some(hwnd) = window() {
+            if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+                let _ = taskbar.HrInit();
+                let _ = taskbar.MarkFullscreenWindow(hwnd, false);
+            }
+        }
+        let result = if clean.is_file() {
+            let pidl = ILCreateFromPathW(&wide);
+            if !pidl.is_null() {
+                let hr = SHOpenFolderAndSelectItems(pidl, None, 0);
+                ILFree(Some(pidl as *const _));
+                if hr.is_ok() {
+                    Ok(())
+                } else {
+                    Command::new("explorer.exe")
+                        .raw_arg(format!("/select,\"{}\"", clean.display()))
+                        .spawn()
+                        .map(|_| ())
+                }
+            } else {
+                Command::new("explorer.exe")
+                    .raw_arg(format!("/select,\"{}\"", clean.display()))
+                    .spawn()
+                    .map(|_| ())
+            }
+        } else {
+            let inst = ShellExecuteW(None, w!("open"), &wide, None, None, SW_SHOWNORMAL);
+            if (inst.0 as isize) > 32 {
+                Ok(())
+            } else {
+                Command::new("explorer.exe").arg(&clean).spawn().map(|_| ())
+            }
+        };
+        if com_inited {
+            CoUninitialize();
+        }
+        result
     }
-    explorer.arg(path).spawn().map(|_| ())
 }
 
 /// Opens an address with the program Windows has for it: a page in the browser, a `steam:` one in Steam.
@@ -235,6 +323,16 @@ impl Drop for SaveLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_explorer_path_removes_forward_slashes_and_verbatim_prefix() {
+        let mixed = Path::new(r"C:\NonExistent\Files/Runtime\mods");
+        assert_eq!(normalize_explorer_path(mixed), PathBuf::from(r"C:\NonExistent\Files\Runtime\mods"));
+        let verbatim = Path::new(r"\\?\C:\NonExistent\Files/Runtime\data\logs");
+        assert_eq!(normalize_explorer_path(verbatim), PathBuf::from(r"C:\NonExistent\Files\Runtime\data\logs"));
+        let unc = Path::new(r"\\?\UNC\server\share\Files/Runtime");
+        assert_eq!(normalize_explorer_path(unc), PathBuf::from(r"\\server\share\Files\Runtime"));
+    }
 
     #[test]
     fn e06_one_launcher_per_save() {

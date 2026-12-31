@@ -74,8 +74,13 @@ impl Tray {
             let mut data = self.0.data();
             data.uFlags |= NIF_INFO;
             data.dwInfoFlags = NIIF_INFO;
-            put(&mut data.szInfoTitle, "启动器还在运行");
-            put(&mut data.szInfo, "点这个图标可以重新打开，右键可以退出。");
+            if crate::desktop::is_english() {
+                put(&mut data.szInfoTitle, "Launcher is still running");
+                put(&mut data.szInfo, "Click this icon to reopen, or right-click to exit.");
+            } else {
+                put(&mut data.szInfoTitle, "启动器还在运行");
+                put(&mut data.szInfo, "点这个图标可以重新打开，右键可以退出。");
+            }
             // SAFETY: `data` has its size set and outlives the call.
             let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
@@ -143,8 +148,9 @@ impl Hook {
         // SAFETY: the menu is ours and destroyed at the end; the window belongs to this thread.
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            let _ = AppendMenuW(menu, MF_STRING, OPEN, w!("打开启动器"));
-            let _ = AppendMenuW(menu, MF_STRING, EXIT, w!("退出"));
+            let en = crate::desktop::is_english();
+            let _ = AppendMenuW(menu, MF_STRING, OPEN, if en { w!("Open Launcher") } else { w!("打开启动器") });
+            let _ = AppendMenuW(menu, MF_STRING, EXIT, if en { w!("Exit") } else { w!("退出") });
             let _ = SetMenuDefaultItem(menu, OPEN as u32, 0);
             // Otherwise the menu stays open when the player clicks elsewhere.
             let _ = SetForegroundWindow(self.window);

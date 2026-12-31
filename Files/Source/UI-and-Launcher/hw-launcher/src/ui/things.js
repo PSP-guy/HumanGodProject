@@ -20,13 +20,17 @@ function thing(id) {
   }
   return thing.all.get(Number(id));
 }
-const heroOf = (id) => catalog.heroes[id] ?? [`角色 ${id}`, ""];
+const heroOf = (id) => catalog.heroes[id] ?? [tr(`角色 ${id}`, `Vanguard ${id}`), ""];
 
 // ---- names ----
 
-const words = globalThis.Intl?.Segmenter && new Intl.Segmenter("zh", { granularity: "word" });
+const wordsZh = globalThis.Intl?.Segmenter && new Intl.Segmenter("zh", { granularity: "word" });
+const wordsEn = globalThis.Intl?.Segmenter && new Intl.Segmenter("en", { granularity: "word" });
 /** Text that breaks between words only. */
-const breakable = (text) => (words ? [...words.segment(text)].flatMap(({ segment }, i) => (i ? [el("wbr"), segment] : segment)) : text);
+const breakable = (text) => {
+  const seg = isEn() ? wordsEn : wordsZh;
+  return seg ? [...seg.segment(text)].flatMap(({ segment }, i) => (i ? [el("wbr"), segment] : segment)) : text;
+};
 
 /** A long name in lines that make sense: first after a sign that parts it, then between words. A subtitle at the end gets a line of its own. */
 function nameNodes(name) {
@@ -42,7 +46,7 @@ const face = (id, look = "") => {
   return Object.assign(portrait("skin_portraits", art), { className: "face" + look, title: name, alt: name });
 };
 
-const isGift = (row) => !isGear(row) && row[4][1] === "礼物";
+const isGift = (row) => !isGear(row) && (row[4][1] === "礼物" || row[4][1] === "Gifts");
 const MOST_FACES = 5;
 
 /** What is worth knowing before a click: who likes a gift, whose weapon it is, where a token belongs. */
@@ -98,7 +102,9 @@ function amounts(row, wish, max, title, redraw) {
 function textsOf(row, lv = 1, around = links(row)) {
   const story = row[isGear(row) ? 8 : 7];
   const use = isGear(row) ? row[7].map(([title, text]) => [el("b", {}, title), text && rich(text, lv)]) : row[6] ? [rich(row[6])] : [];
-  if (isGear(row) && !use.length) use.push(el("p.rich", {}, `没有${row[4] ? "套装" : "特殊"}效果，只加属性。`));
+  if (isGear(row) && !use.length) {
+    use.push(el("p.rich", {}, tr(`没有${row[4] ? "套装" : "特殊"}效果，只加属性。`, `No ${row[4] ? "set" : "special"} effect; stats only.`)));
+  }
   return [...around, use.length > 0 && part(isGear(row) ? "效果" : "物品介绍", use), story && part("物品背景", el("p.rich", {}, story))].filter(Boolean);
 }
 
@@ -123,9 +129,9 @@ function ware([kind, id]) {
     const [name, file] = catalog.links.accessories[id] ?? [`饰品 ${id}`];
     return { name, picture: icon("item_art", file ?? ""), more: Boolean(file) };
   }
-  if (MONEY_ART[kind]) return { name: kind === "gold" ? "光辉币" : "星辉结晶", picture: icon("item_art", MONEY_ART[kind]), more: false };
+  if (MONEY_ART[kind]) return { name: tr(kind === "gold" ? "光辉币" : "星辉结晶", kind === "gold" ? "Gold" : "Extersium"), picture: icon("item_art", MONEY_ART[kind]), more: false };
   const row = thing(id);
-  return row ? { name: row[1], picture: icon(...pictureOf(row)), more: true } : { name: `物品 ${id}`, picture: icon("item_icons", ""), more: false };
+  return row ? { name: row[1], picture: icon(...pictureOf(row)), more: true } : { name: tr(`物品 ${id}`, `Item ${id}`), picture: icon("item_icons", ""), more: false };
 }
 
 const BOX_TITLES = { select: "选择一种", random: "随机获得一种", bundle: "获得全部", tribute: "获得全部" };
@@ -146,7 +152,7 @@ function goodsOf(id, open) {
     tiles[i].classList.add("have");
     tiles[i].querySelector(".owned").hidden = false;
   }));
-  return part(BOX_TITLES[box.kind], box.kind === "tribute" && el("p.lead", {}, `相当于 ${box.hours} 小时的贡品，数量随存档等级变化。`), el("div.goods", {}, tiles));
+  return part(BOX_TITLES[box.kind], box.kind === "tribute" && el("p.lead", {}, tr(`相当于 ${box.hours} 小时的贡品，数量随存档等级变化。`, `Equals ${box.hours} hours of tribute; amount scales with your Faith Level.`)), el("div.goods", {}, tiles));
 }
 
 /** The part of a loaded picture that is not empty, in shares of it. Nothing if it is all empty. */
@@ -210,7 +216,7 @@ async function about([kind, id], open, extra = []) {
     el("div.intro", {}, el("div.large", {}, icon(...pictureOf(row, true))), el("div.texts", {}, row[6] ? rich(row[6]) : row[7] && el("p.rich", {}, row[7]))),
     goodsOf(id, open), extra) };
   const texts = el("div.texts", {}, textsOf(row));
-  const sort = isGear(row) && catalog.kinds[row[5]] && el("p.lead", {}, [isLook(id) && "武器外观", catalog.kinds[row[5]], catalog.grades[row[3] - 1]].filter(Boolean).join(" · "));
+  const sort = isGear(row) && catalog.kinds[row[5]] && el("p.lead", {}, [isLook(id) && tr("武器外观", "Weapon Skin"), catalog.kinds[row[5]], catalog.grades[row[3] - 1]].filter(Boolean).join(" · "));
   return { name, texts, node: el("div.about", {}, el("div.large", {}, icon(...pictureOf(row, true))), sort, texts, extra) };
 }
 
@@ -285,7 +291,7 @@ function sounds(text) {
 }
 
 /** What players also call a hero. The search knows it, but shows the name of the game. */
-const OTHER_NAMES = { 1: ["主角"] };
+const OTHER_NAMES = { 1: ["主角", "protagonist", "human god"] };
 
 /** Everything the open page can search for: { name, kind, row or id }, heroes first, then events, then things. */
 function names() {
@@ -301,7 +307,7 @@ function names() {
     all.push({ name, kind, value, text, heard, sound: heard.join(""), initials: heard.map((s) => s[0] ?? "").join("") });
   };
   for (const id of Object.keys(catalog.links.relations).filter((id) => isHere("heroes", id))) for (const called of [heroOf(id)[0], ...(OTHER_NAMES[id] ?? [])]) add(heroOf(id)[0], "hero", id, called);
-  for (const [item, [, , rows]] of Object.entries(catalog.links.origins).filter(([item]) => isHere("things", item))) for (const [name] of rows) add(name.replace(/（第 \d+ 届）$/, ""), "event", item);
+  for (const [item, [, , rows]] of Object.entries(catalog.links.origins).filter(([item]) => isHere("things", item))) for (const [name] of rows) add(name.replace(/(?:（第 \d+ 届）| \(Season \d+\))$/, ""), "event", item);
   for (const row of [...catalog.items, ...catalog.gear]) if (isHere("things", row[0])) add(row[1], "thing", row);
   return (names.all = all);
 }
@@ -374,7 +380,7 @@ function search(typed) {
   };
   const heroes = all.filter((n) => n.kind === "hero" && isMeant(n));
   for (const { name, value } of heroes)
-    for (const group of RELATIONS) take(heroes.length > 1 ? `${name} · ${group}` : group, catalog.links.relations[value][group] ?? []);
+    for (const group of RELATIONS) take(heroes.length > 1 ? `${name} · ${trRelation(group)}` : trRelation(group), catalog.links.relations[value][group] ?? []);
   const events = new Set(all.filter((n) => n.kind === "event" && isMeant(n)).map((n) => n.name));
   const tokens = Object.entries(catalog.links.origins).filter(([, [, , rows]]) => rows.some(([name]) => [...events].some((e) => name.startsWith(e))));
   if (events.size) take("活动代币", tokens.map(([id]) => Number(id)));

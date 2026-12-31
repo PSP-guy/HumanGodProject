@@ -5,7 +5,7 @@
 //! front (`GachaTabID = 1, 2, ...`, remapping vanilla `Banner` and `RerollGachaInfo` references cleanly), injects
 //! self-contained Banner/Tab/PhoneBanner prefabs via the mod catalog, and registers the server banner entries.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,10 +34,10 @@ const PICKUP_DIA: i64 = 330;
 /// Vanilla EX pickup search ticket (`ItemSubCategory = 82`).
 const PICKUP_TICKET: i32 = 302;
 
-const HERO_BANNER_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha07Banner.prefab";
-const HERO_TAB_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha07Tab.prefab";
-const WEAPON_BANNER_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha08Banner.prefab";
-const WEAPON_TAB_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha08Tab.prefab";
+const HERO_BANNER_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha01Banner.prefab";
+const HERO_TAB_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha01Tab.prefab";
+const WEAPON_BANNER_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha02Banner.prefab";
+const WEAPON_TAB_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/Gacha/PickUpGacha02Tab.prefab";
 const PHONE_BANNER_TEMPLATE: &str = "Assets/AssetBundleResource/UI_Prefab/PhoneBanner/UI_Image_Banner_PickUpCha.prefab";
 
 /// Preferred expired pickup `GachaGroupEnums` order: paired hero/weapon slots first, then single expired slots.
@@ -95,10 +95,6 @@ fn current_unix_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
-}
-
-fn tiny_transparent() -> RgbaImage {
-    RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 0]))
 }
 
 /// Fits any aspect-ratio background cleanly into 16:9 and scales to 2048x2048 (pre-squeezed to match Unity's
@@ -228,42 +224,32 @@ fn prefab_hierarchy(open: &Open) -> Result<HashMap<i64, (String, String, bool)>>
     Ok(out)
 }
 
-/// Finds embedded `(Texture2D PathID, Sprite PathID)` pairs whose name contains `needle` (case-insensitive).
-fn find_embedded_pairs(open: &Open, needle: &str) -> Result<BTreeMap<String, (i64, i64)>> {
-    let mut tex_by_id = HashMap::<i64, String>::new();
-    for tid in open.things.of(TEXTURE) {
-        let name = open.things.get(tid)?.get("m_Name").and_then(Value::text).unwrap_or("").to_string();
-        tex_by_id.insert(tid, name);
-    }
-    let mut out = BTreeMap::new();
-    let needle_low = needle.to_ascii_lowercase();
-    for sid in open.things.of(SPRITE) {
-        let sp = open.things.get(sid)?;
-        let sname = sp.get("m_Name").and_then(Value::text).unwrap_or("").to_string();
-        if !sname.to_ascii_lowercase().contains(&needle_low) {
+/// Finds active GameObject PathIDs that hold a `_localizationImages` component (the localized logo node).
+fn localization_image_gos(open: &Open, hier: &HashMap<i64, (String, String, bool)>) -> Result<HashSet<i64>> {
+    let mut out = HashSet::new();
+    for mb_id in open.things.of(SCRIPT) {
+        let mb = open.things.get(mb_id)?;
+        if mb.get("_localizationImages").is_none() {
             continue;
         }
-        let rd = sp.get("m_RD");
-        let tfid = rd.and_then(|r| r.get("texture")).and_then(|t| t.get("m_FileID")).and_then(Value::whole);
-        let tpid = rd.and_then(|r| r.get("texture")).and_then(|t| t.get("m_PathID")).and_then(Value::whole);
-        if tfid == Some(0) {
-            if let Some(tid) = tpid.filter(|id| tex_by_id.contains_key(id)) {
-                out.insert(sname, (tid, sid));
+        if let Some(go_id) = mb.get("m_GameObject").and_then(|g| g.get("m_PathID")).and_then(Value::whole) {
+            if hier.get(&go_id).is_some_and(|(_, _, active)| *active) {
+                out.insert(go_id);
             }
         }
     }
     Ok(out)
 }
 
-fn replace_embedded(open: &mut Open, tex_id: i64, spr_id: i64, new_name: &str, img: &RgbaImage) -> Result<()> {
-    picture::replace(&mut open.things, tex_id, img)?;
-    for id in [tex_id, spr_id] {
-        open.things.change(id, |v| {
-            v.field("m_Name")?.set_text(new_name);
-            Ok(())
-        })?;
+/// Allocates a fresh pair of unused positive PathIDs `(tex_id, spr_id)` inside `open`.
+fn next_sprite_ids(open: &Open, cursor: &mut i64) -> (i64, i64) {
+    loop {
+        let (a, b) = (*cursor, *cursor + 1);
+        *cursor += 2;
+        if open.things.class(a).is_none() && open.things.class(b).is_none() {
+            return (a, b);
+        }
     }
-    Ok(())
 }
 
 fn set_pptr(pptr: &mut Value, file_id: i64, path_id: i64) -> Result<()> {
@@ -675,10 +661,10 @@ impl Work<'_> {
 
     fn make_gacha_prefabs(&mut self, enum_name: &str, p: &PendingPickup) -> Result<()> {
         let is_weapon = p.is_weapon();
-        let (banner_tpl_key, tab_tpl_key, logo_needle) = if is_weapon {
-            (WEAPON_BANNER_TEMPLATE, WEAPON_TAB_TEMPLATE, "MuYingying_LogoType_Weapon_")
+        let (banner_tpl_key, tab_tpl_key) = if is_weapon {
+            (WEAPON_BANNER_TEMPLATE, WEAPON_TAB_TEMPLATE)
         } else {
-            (HERO_BANNER_TEMPLATE, HERO_TAB_TEMPLATE, "MuYingying_Logo_")
+            (HERO_BANNER_TEMPLATE, HERO_TAB_TEMPLATE)
         };
 
         let bg_raw = p.background.as_deref().map(read_picture).transpose()?;
@@ -696,6 +682,12 @@ impl Work<'_> {
             .map(|img| if is_weapon { img } else { normalize_hero_full(&img) });
         let icon_img = p.icon_art.as_deref().map(read_picture).transpose()?;
 
+        let (tpl_file, _, tpl_spr_place) = self.template()?;
+        let tpl_open = self.game.read(&tpl_file)?;
+        let tpl_tex_id = tpl_open.thing(&self.game.catalog.id(tpl_spr_place), TEXTURE)?;
+        let tpl_spr_id = tpl_open.thing(&self.game.catalog.id(tpl_spr_place), SPRITE)?;
+        let tpl_sprite = SpriteTemplate { open: &tpl_open, tex_id: tpl_tex_id, spr_id: tpl_spr_id };
+
         // --- A. Main Banner Prefab ---
         let banner_place = self
             .game
@@ -704,76 +696,62 @@ impl Work<'_> {
         let banner_file = self.game.catalog.own_file(banner_place).context("banner template without file")?;
         let mut open = self.game.read(&banner_file)?;
         let hier = prefab_hierarchy(&open)?;
-        let pairs = find_embedded_pairs(&open, logo_needle)?;
-        let pair_of = |suffix: &str| -> Result<(i64, i64)> {
-            pairs
-                .iter()
-                .find(|(n, _)| n.ends_with(suffix))
-                .map(|(_, &ids)| ids)
-                .with_context(|| format!("模板 {banner_tpl_key} 缺少内嵌贴图 {suffix}"))
-        };
-        let (logo_tex, logo_spr) = pair_of("_SC")?;
-        let (bg_tex, bg_spr) = pair_of("_KR")?;
-        let (art_tex, art_spr) = pair_of("_EN")?;
-        let (unused_tc_tex, unused_tc_spr) = pair_of("_TC")?;
-        let (unused_jp_tex, unused_jp_spr) = pair_of("_JP")?;
+        let mut pid_cursor = 9_100_000_000i64;
 
-        let tiny = tiny_transparent();
-        replace_embedded(&mut open, unused_tc_tex, unused_tc_spr, &format!("Mod_{}_Unused1", p.tag), &tiny)?;
-        replace_embedded(&mut open, unused_jp_tex, unused_jp_spr, &format!("Mod_{}_Unused2", p.tag), &tiny)?;
-
-        // Logo layer
+        // Logo layer: active GameObject owning `_localizationImages` (works across 1.61.x & 1.62.0+ templates).
+        let logo_gos = localization_image_gos(&open, &hier)?;
+        let logo_paths: HashSet<String> =
+            logo_gos.iter().filter_map(|id| hier.get(id).map(|(_, path, _)| path.clone())).collect();
         let logo_target = if let Some(img) = &logo_img {
-            replace_embedded(&mut open, logo_tex, logo_spr, &format!("Mod_{}_Logo", p.tag), img)?;
-            Some(logo_spr)
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_Logo", p.tag), img)?;
+            Some(spr_id)
         } else {
-            replace_embedded(&mut open, logo_tex, logo_spr, &format!("Mod_{}_LogoEmpty", p.tag), &tiny)?;
             None
         };
-        let logo_path = if is_weapon { "/Typo/Image (1)" } else { "/Typo/Image" };
-        patch_image_node(&mut open, &hier, |_, path, active| active && path.ends_with(logo_path), logo_target, true, false)?;
+        let hits = patch_image_node(
+            &mut open,
+            &hier,
+            |_, path, active| active && logo_paths.contains(path),
+            logo_target,
+            true,
+            false,
+        )?;
+        ensure!(hits > 0, "模板 {banner_tpl_key} 找不到有效 Logo 节点");
 
         // Background layer
         if let Some(bg) = &banner_bg {
-            replace_embedded(&mut open, bg_tex, bg_spr, &format!("Mod_{}_BG", p.tag), bg)?;
-            patch_image_node(
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_BG", p.tag), bg)?;
+            let hits = patch_image_node(
                 &mut open,
                 &hier,
                 |name, path, active| active && name == "Image" && path.matches('/').count() == 1,
-                Some(bg_spr),
+                Some(spr_id),
                 false,
                 false,
             )?;
-        } else {
-            replace_embedded(&mut open, bg_tex, bg_spr, &format!("Mod_{}_BGUnused", p.tag), &tiny)?;
+            ensure!(hits > 0, "模板 {banner_tpl_key} 找不到有效背景节点");
         }
 
         // Foreground character / weapon art layer
         if let Some(art) = &full_img {
-            replace_embedded(&mut open, art_tex, art_spr, &format!("Mod_{}_Full", p.tag), art)?;
-            if is_weapon {
-                patch_image_node(
-                    &mut open,
-                    &hier,
-                    |_, path, active| {
-                        active && (path.ends_with("/Character/Char") || path.ends_with("/Character/Char_Shadow"))
-                    },
-                    Some(art_spr),
-                    false,
-                    true,
-                )?;
-            } else {
-                patch_image_node(
-                    &mut open,
-                    &hier,
-                    |_, path, active| active && path.ends_with("/Character/Char (1)"),
-                    Some(art_spr),
-                    false,
-                    true,
-                )?;
-            }
-        } else {
-            replace_embedded(&mut open, art_tex, art_spr, &format!("Mod_{}_ArtUnused", p.tag), &tiny)?;
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_Full", p.tag), art)?;
+            let hits = patch_image_node(
+                &mut open,
+                &hier,
+                |_, path, active| {
+                    active
+                        && (path.ends_with("/Character/Char")
+                            || path.ends_with("/Character/Char (1)")
+                            || path.ends_with("/Character/Char_Shadow"))
+                },
+                Some(spr_id),
+                false,
+                true,
+            )?;
+            ensure!(hits > 0, "模板 {banner_tpl_key} 找不到有效立绘节点");
         }
 
         preload::complete(std::iter::once(&mut open))?;
@@ -788,62 +766,57 @@ impl Work<'_> {
         let tab_file = self.game.catalog.own_file(tab_place).context("tab template without file")?;
         let mut open = self.game.read(&tab_file)?;
         let hier = prefab_hierarchy(&open)?;
-        let pairs = find_embedded_pairs(&open, logo_needle)?;
-        let pair_of = |suffix: &str| -> Result<(i64, i64)> {
-            pairs
-                .iter()
-                .find(|(n, _)| n.ends_with(suffix))
-                .map(|(_, &ids)| ids)
-                .with_context(|| format!("模板 {tab_tpl_key} 缺少内嵌贴图 {suffix}"))
-        };
-        let (logo_tex, logo_spr) = pair_of("_SC")?;
-        let (bg_tex, bg_spr) = pair_of("_KR")?;
-        let (ic_tex, ic_spr) = pair_of("_EN")?;
-        let (unused_tc_tex, unused_tc_spr) = pair_of("_TC")?;
-        let (unused_jp_tex, unused_jp_spr) = pair_of("_JP")?;
-
-        replace_embedded(&mut open, unused_tc_tex, unused_tc_spr, &format!("Mod_{}_TabU1", p.tag), &tiny)?;
-        replace_embedded(&mut open, unused_jp_tex, unused_jp_spr, &format!("Mod_{}_TabU2", p.tag), &tiny)?;
+        let mut pid_cursor = 9_100_000_000i64;
 
         // Tab Logo
+        let tab_logo_gos = localization_image_gos(&open, &hier)?;
+        let tab_logo_paths: HashSet<String> =
+            tab_logo_gos.iter().filter_map(|id| hier.get(id).map(|(_, path, _)| path.clone())).collect();
         let logo_target = if let Some(img) = &logo_img {
-            replace_embedded(&mut open, logo_tex, logo_spr, &format!("Mod_{}_TabLogo", p.tag), img)?;
-            Some(logo_spr)
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_TabLogo", p.tag), img)?;
+            Some(spr_id)
         } else {
-            replace_embedded(&mut open, logo_tex, logo_spr, &format!("Mod_{}_TabLogoEmpty", p.tag), &tiny)?;
             None
         };
-        let tab_logo_path = if is_weapon { "/Image/Image (1)" } else { "/Image/Image (2)" };
-        patch_image_node(&mut open, &hier, |_, path, active| active && path.ends_with(tab_logo_path), logo_target, true, false)?;
+        let hits = patch_image_node(
+            &mut open,
+            &hier,
+            |_, path, active| active && tab_logo_paths.contains(path),
+            logo_target,
+            true,
+            false,
+        )?;
+        ensure!(hits > 0, "模板 {tab_tpl_key} 找不到有效页签 Logo 节点");
 
         // Tab Background strip
         if let Some(bg) = &tab_bg {
-            replace_embedded(&mut open, bg_tex, bg_spr, &format!("Mod_{}_TabBG", p.tag), bg)?;
-            patch_image_node(
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_TabBG", p.tag), bg)?;
+            let hits = patch_image_node(
                 &mut open,
                 &hier,
                 |name, path, active| active && name == "Image" && path.matches('/').count() == 1,
-                Some(bg_spr),
+                Some(spr_id),
                 false,
                 false,
             )?;
-        } else {
-            replace_embedded(&mut open, bg_tex, bg_spr, &format!("Mod_{}_TabBGUnused", p.tag), &tiny)?;
+            ensure!(hits > 0, "模板 {tab_tpl_key} 找不到有效页签背景节点");
         }
 
         // Tab right-side Hero Avatar / Weapon Full Art
         if let Some(ic) = &icon_img {
-            replace_embedded(&mut open, ic_tex, ic_spr, &format!("Mod_{}_TabIcon", p.tag), ic)?;
-            patch_image_node(
+            let (tex_id, spr_id) = next_sprite_ids(&open, &mut pid_cursor);
+            embed_new_sprite(&mut open, &tpl_sprite, (tex_id, spr_id), &format!("Mod_{}_TabIcon", p.tag), ic)?;
+            let hits = patch_image_node(
                 &mut open,
                 &hier,
                 |_, path, active| active && path.ends_with("/Image/Image"),
-                Some(ic_spr),
+                Some(spr_id),
                 false,
                 true,
             )?;
-        } else {
-            replace_embedded(&mut open, ic_tex, ic_spr, &format!("Mod_{}_TabIconUnused", p.tag), &tiny)?;
+            ensure!(hits > 0, "模板 {tab_tpl_key} 找不到有效页签图标节点");
         }
 
         preload::complete(std::iter::once(&mut open))?;

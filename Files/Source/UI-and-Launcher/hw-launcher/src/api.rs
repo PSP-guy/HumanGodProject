@@ -33,11 +33,12 @@ use crate::news::News;
 use crate::pipe_diag::DiagLogBuffer;
 use crate::process::{lock, Launch};
 use crate::update::{UpdateChecker, UpdateInfo};
-use crate::{checks, hwmi, mods, news, process, report, saves};
+use crate::{checks, hwmi, i18n, mods, news, process, report, saves};
 use hw_mods::Progress;
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const APP_CSS: &str = include_str!("ui/app.css");
+const I18N_JS: &str = include_str!("ui/i18n.js");
 const APP_JS: &str = include_str!("ui/app.js");
 const THINGS_JS: &str = include_str!("ui/things.js");
 const APP_ICON: &[u8] = include_bytes!("../app_icon.ico");
@@ -104,10 +105,13 @@ impl LauncherState {
         self.cfg.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    pub fn lang(&self) -> i18n::Lang {
+        i18n::Lang::from_code(&self.config().language)
+    }
+
     pub fn patch_config(&self) -> LauncherConfig {
         let mut cfg = self.config();
         if self.safe.is_some() {
-            cfg.bepinex_enabled = false;
             cfg.hwmi_enabled = false;
         }
         cfg
@@ -212,6 +216,19 @@ fn read_status(ls: &LauncherState) -> Status {
         _ if progress.is_some() => (GameState::Preparing, None),
         _ => (GameState::Ready, launch.problem),
     };
+    let lang = i18n::Lang::from_code(&cfg.language);
+    let mut events = ls.server_state.store.event_choice(DEFAULT_ACCOUNT).ok();
+    let problem = problem.map(|p| if lang.is_en() { i18n::translate_message(&p) } else { p });
+    let notices = ls
+        .notices
+        .iter()
+        .map(|n| if lang.is_en() { i18n::translate_message(n) } else { n.clone() })
+        .collect();
+    if lang.is_en() {
+        if let Some(ev) = &mut events {
+            i18n::localize_events(ev);
+        }
+    }
     Status {
         safe_mode: ls.safe.is_some(),
         offline: ls.offline,
@@ -221,9 +238,9 @@ fn read_status(ls: &LauncherState) -> Status {
         patch_installed,
         connected: ls.game_connected(),
         save: saves::current(&ls.server_state.store).ok(),
-        events: ls.server_state.store.event_choice(DEFAULT_ACCOUNT).ok(),
+        events,
         diag_lines: ls.diag.snapshot(),
-        notices: ls.notices.to_vec(),
+        notices,
         config: cfg,
         game,
         problem,
@@ -243,7 +260,10 @@ type ActionResult = Result<Json<ApiMsg>, Refusal>;
 /// Runs blocking work off the async threads.
 async fn read<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<Json<T>, Refusal> {
     let result = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(anyhow::anyhow!("内部错误：{e}")));
-    result.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))
+    result.map(Json).map_err(|e| {
+        let msg = format!("{e:#}");
+        (StatusCode::BAD_REQUEST, if desktop::is_english() { i18n::translate_message(&msg) } else { msg })
+    })
 }
 
 /// Runs one change at a time and turns its result into a message for the player.
@@ -259,7 +279,9 @@ async fn run(
             Ok(message) => tracing::info!("{name}: {message}"),
             Err(e) => tracing::warn!("{name} failed: {e:#}"),
         }
-        Ok(ApiMsg { ok: true, message: result? })
+        let message = result?;
+        let message = if ls.lang().is_en() { i18n::translate_message(&message) } else { message };
+        Ok(ApiMsg { ok: true, message })
     })
     .await
 }
@@ -296,7 +318,6 @@ async fn set_config(State(ls): State<LauncherState>, Json(new): Json<LauncherCon
         let mut new = new;
         new.knows_tray |= current.knows_tray;
         if ls.safe.is_some() {
-            new.bepinex_enabled = current.bepinex_enabled;
             new.hwmi_enabled = current.hwmi_enabled;
             new.hwmi_require_admin = current.hwmi_require_admin;
         }
@@ -308,10 +329,35 @@ async fn set_config(State(ls): State<LauncherState>, Json(new): Json<LauncherCon
         }
         ls.server_state.set_game_dir(new.game_dir());
         ls.server_state.set_ex_rate(new.ex_rate);
+        desktop::set_english(new.is_english());
         *current = new;
         Ok("设置已保存".into())
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct SetLangReq {
+    lang: String,
+}
+
+async fn set_language(State(ls): State<LauncherState>, Json(req): Json<SetLangReq>) -> ActionResult {
+    read(move || {
+        let target = i18n::Lang::from_opt(Some(&req.lang)).context("不支持的语言设置")?;
+        let code = if target.is_en() { "en" } else { "zh" };
+        let mut current = ls.cfg.lock().unwrap_or_else(PoisonError::into_inner);
+        current.language = code.into();
+        save_config(&ls.data_dir.join("launcher_config.json"), &current)?;
+        desktop::set_english(target.is_en());
+        Ok(ApiMsg { ok: true, message: String::new() })
+    })
+    .await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LangQuery {
+    lang: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -481,7 +527,14 @@ async fn mods_in_save(
     State(ls): State<LauncherState>,
     Query(req): Query<SaveReq>,
 ) -> Result<Json<Vec<InSave>>, Refusal> {
-    read(move || Ok(mods::in_save(&ls, saves::mod_things(&ls.server_state.store, req.file.as_deref())?))).await
+    read(move || {
+        let mut found = mods::in_save(&ls, saves::mod_things(&ls.server_state.store, req.file.as_deref())?);
+        if ls.lang().is_en() {
+            i18n::localize_in_save(&mut found);
+        }
+        Ok(found)
+    })
+    .await
 }
 
 async fn new_game(State(ls): State<LauncherState>) -> ActionResult {
@@ -568,7 +621,11 @@ struct CatalogView {
     max_mail_lines: usize,
 }
 
-async fn show_catalog() -> Json<CatalogView> {
+async fn show_catalog(State(ls): State<LauncherState>, Query(q): Query<LangQuery>) -> Response {
+    let lang = i18n::Lang::from_opt(q.lang.as_deref()).unwrap_or_else(|| ls.lang());
+    if lang.is_en() {
+        return Json(i18n::english_catalog(MAX_GEAR, MAX_MAIL_LINES)).into_response();
+    }
     let c = catalog();
     let rarity = |id: u16| growth_tables().trait_rarity(id).unwrap_or(0);
     Json(CatalogView {
@@ -606,6 +663,7 @@ async fn show_catalog() -> Json<CatalogView> {
         max_gear: MAX_GEAR,
         max_mail_lines: MAX_MAIL_LINES,
     })
+    .into_response()
 }
 
 async fn bag(State(ls): State<LauncherState>, Query(req): Query<SaveReq>) -> Result<Json<saves::Bag>, Refusal> {
@@ -613,7 +671,14 @@ async fn bag(State(ls): State<LauncherState>, Query(req): Query<SaveReq>) -> Res
 }
 
 async fn roster(State(ls): State<LauncherState>, Query(req): Query<SaveReq>) -> Result<Json<Roster>, Refusal> {
-    read(move || saves::roster(&ls.server_state.store, req.file.as_deref())).await
+    read(move || {
+        let mut r = saves::roster(&ls.server_state.store, req.file.as_deref())?;
+        if ls.lang().is_en() {
+            i18n::localize_roster(&mut r);
+        }
+        Ok(r)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -633,10 +698,13 @@ async fn change_now(State(ls): State<LauncherState>, Json(req): Json<ChangeReq>)
         let _busy = ls.begin()?;
         ls.ensure_save_is_free()?;
         let mut live = ls.live_edit.lock().unwrap_or_else(PoisonError::into_inner);
-        let lines = live
+        let mut lines = live
             .edit(&ls.server_state.store, DEFAULT_ACCOUNT, &req.edit)
             .inspect_err(|e| tracing::warn!("change failed: {e:#}"))?;
         tracing::info!("change: {}", lines.join("; "));
+        if ls.lang().is_en() {
+            lines = lines.into_iter().map(|l| i18n::translate_message(&l)).collect();
+        }
         Ok(Changed { lines })
     })
     .await
@@ -650,7 +718,14 @@ struct EditReq {
 }
 
 async fn preview(State(ls): State<LauncherState>, Json(req): Json<EditReq>) -> Result<Json<Vec<String>>, Refusal> {
-    read(move || saves::preview(&ls.server_state.store, req.file.as_deref(), &req.edit)).await
+    read(move || {
+        let mut lines = saves::preview(&ls.server_state.store, req.file.as_deref(), &req.edit)?;
+        if ls.lang().is_en() {
+            lines = lines.into_iter().map(|l| i18n::translate_message(&l)).collect();
+        }
+        Ok(lines)
+    })
+    .await
 }
 
 async fn edit(State(ls): State<LauncherState>, Json(req): Json<EditReq>) -> ActionResult {
@@ -768,7 +843,14 @@ async fn mail(State(ls): State<LauncherState>, Json(req): Json<MailReq>) -> Acti
 // ---- mods ----
 
 async fn list_mods(State(ls): State<LauncherState>) -> Result<Json<ModList>, Refusal> {
-    read(move || Ok(mods::list(&ls))).await
+    read(move || {
+        let mut list = mods::list(&ls);
+        if ls.lang().is_en() {
+            i18n::localize_mod_list(&mut list);
+        }
+        Ok(list)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -800,7 +882,13 @@ async fn import_mod(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>)
         let admin = ls.config().hwmi_require_admin;
         match hwmi::classify_zip(&req.path)? {
             ZipKind::NativeMod => mods::import(ls, &req.path),
-            ZipKind::HwmiRuntime => hwmi::import_runtime(&ls.home, &req.path, admin).map_err(process::preflight::explain),
+            ZipKind::HwmiRuntime => {
+                ensure!(
+                    !hwmi::has_builtin(&ls.home),
+                    "启动器已内置客制版 HWMI 换装工具，无需导入原版工具包；请直接导入角色换装 Mod 压缩包或文件夹"
+                );
+                hwmi::import_runtime(&ls.home, &req.path, admin).map_err(process::preflight::explain)
+            }
             ZipKind::HwmiMod => hwmi::import_mod(&ls.home, &req.path, admin).map_err(process::preflight::explain),
             ZipKind::Unknown => {
                 bail!("没有找到 mod.json，也没有找到有效的 HWMI 换装配置（.ini）。如果里面还有嵌套压缩包，请先解压出来")
@@ -822,7 +910,14 @@ async fn delete_mod(State(ls): State<LauncherState>, Json(req): Json<ModIdReq>) 
 // ---- hwmi ----
 
 async fn hwmi_status(State(ls): State<LauncherState>) -> Result<Json<HwmiStatus>, Refusal> {
-    read(move || Ok(hwmi::status(&ls.home, &ls.config(), ls.safe.is_some()))).await
+    read(move || {
+        let mut st = hwmi::status(&ls.home, &ls.config(), ls.safe.is_some());
+        if ls.lang().is_en() {
+            i18n::localize_hwmi_status(&mut st);
+        }
+        Ok(st)
+    })
+    .await
 }
 
 async fn enable_hwmi(State(ls): State<LauncherState>, Json(req): Json<ModsReq>) -> ActionResult {
@@ -842,6 +937,10 @@ async fn pick_hwmi_runtime(State(_): State<LauncherState>) -> Result<Json<Picked
 async fn import_hwmi_runtime(State(ls): State<LauncherState>, Json(req): Json<ModZipReq>) -> ActionResult {
     change("import hwmi runtime", ls, move |ls| {
         ensure!(ls.safe.is_none(), "安全模式不导入 HWMI 工具，请返回正常模式");
+        ensure!(
+            !hwmi::has_builtin(&ls.home),
+            "启动器已内置客制版 HWMI 换装工具，无需再导入原版工具包"
+        );
         hwmi::import_runtime(&ls.home, &req.path, ls.config().hwmi_require_admin).map_err(process::preflight::explain)
     })
     .await
@@ -850,6 +949,7 @@ async fn import_hwmi_runtime(State(ls): State<LauncherState>, Json(req): Json<Mo
 async fn remove_hwmi_runtime(State(ls): State<LauncherState>) -> ActionResult {
     change("remove hwmi runtime", ls, move |ls| {
         ensure!(ls.safe.is_none(), "安全模式不移除 HWMI 工具，请返回正常模式");
+        ensure!(!hwmi::has_builtin(&ls.home), "启动器已内置客制版 HWMI 换装工具，无需手动移除，可在页面直接关闭总开关");
         hwmi::remove_runtime(&ls.home).map_err(process::preflight::explain)
     })
     .await
@@ -943,7 +1043,14 @@ async fn open_mods(State(ls): State<LauncherState>) -> ActionResult {
 // ---- help ----
 
 async fn self_test(State(ls): State<LauncherState>) -> Result<Json<Vec<checks::Check>>, Refusal> {
-    read(move || Ok(checks::run(&ls))).await
+    read(move || {
+        let mut all = checks::run(&ls);
+        if ls.lang().is_en() {
+            i18n::localize_checks(&mut all);
+        }
+        Ok(all)
+    })
+    .await
 }
 
 async fn show_log(State(ls): State<LauncherState>) -> Result<Json<Vec<String>>, Refusal> {
@@ -963,7 +1070,9 @@ async fn write_report(State(ls): State<LauncherState>, Json(req): Json<ReportReq
     run("report", ls, move |ls| {
         let path = report::write(ls, &req.wish)?;
         if !req.quiet {
-            desktop::show_in_explorer(&path).ok();
+            if let Err(e) = desktop::show_in_explorer(&path) {
+                tracing::warn!("show_in_explorer({}) failed: {e}", path.display());
+            }
         }
         Ok(format!("已导出，文件只保存在这台电脑上：{}", path.display()))
     })
@@ -1001,11 +1110,25 @@ async fn open_news(State(ls): State<LauncherState>, Json(req): Json<NewsReq>) ->
 }
 
 async fn show_update(State(ls): State<LauncherState>) -> Result<Json<UpdateInfo>, Refusal> {
-    read(move || Ok(ls.update.check(ls.offline, false))).await
+    read(move || {
+        let mut info = ls.update.check(ls.offline, false);
+        if ls.lang().is_en() {
+            i18n::localize_update_info(&mut info);
+        }
+        Ok(info)
+    })
+    .await
 }
 
 async fn check_update(State(ls): State<LauncherState>) -> Result<Json<UpdateInfo>, Refusal> {
-    read(move || Ok(ls.update.check(ls.offline, true))).await
+    read(move || {
+        let mut info = ls.update.check(ls.offline, true);
+        if ls.lang().is_en() {
+            i18n::localize_update_info(&mut info);
+        }
+        Ok(info)
+    })
+    .await
 }
 
 #[derive(Deserialize, Default)]
@@ -1117,6 +1240,7 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
     let api = Router::new()
         .route("/status", get(status))
         .route("/config", post(set_config))
+        .route("/language", post(set_language))
         .route("/pick-game", post(pick_game))
         .route("/find-game", post(find_game))
         .route("/deploy-patch", post(deploy))
@@ -1171,6 +1295,7 @@ pub fn router(ls: LauncherState, bound: std::net::SocketAddr) -> Router {
     let ui = Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route("/ui/app.css", text("text/css; charset=utf-8", APP_CSS))
+        .route("/ui/i18n.js", text("text/javascript; charset=utf-8", I18N_JS))
         .route("/ui/app.js", text("text/javascript; charset=utf-8", APP_JS))
         .route("/ui/things.js", text("text/javascript; charset=utf-8", THINGS_JS))
         .route("/ui/icon.ico", get(|| async { ([(header::CONTENT_TYPE, "image/x-icon")], APP_ICON) }))

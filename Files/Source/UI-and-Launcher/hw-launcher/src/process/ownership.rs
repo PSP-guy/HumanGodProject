@@ -152,7 +152,7 @@ impl Files {
         cfg: &LauncherConfig,
         port: u16,
     ) -> Result<Vec<Change>> {
-        let doorstop = self.check_install(cfg.bepinex_enabled)?;
+        let doorstop = self.check_install(false)?;
         let ini = patch_ini(port, cfg).into_bytes();
         let mut record = Record { directory: dir.canonicalize()?, dll: hash(&dll), ini: hash(&ini), doorstop: None };
         let mut changes = Vec::new();

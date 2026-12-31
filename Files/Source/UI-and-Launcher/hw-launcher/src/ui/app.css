@@ -6,9 +6,9 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 /* A screen with more room than 1920 x 1080 shows the same page, only larger. */
-html { color-scheme: dark; font-size: max(16px, min(100vw / 120, 100vh / 67.5)); }
+html { color-scheme: dark; font-size: max(16px, min(100vw / 120, var(--app-h, 100vh) / 67.5)); }
 body {
-  display: grid; grid-template: var(--bar) auto minmax(0, 1fr) / var(--rail) minmax(0, 1fr); height: 100vh; overflow: hidden;
+  display: grid; grid-template: var(--bar) auto minmax(0, 1fr) / var(--rail) minmax(0, 1fr); height: var(--app-h, 100vh); overflow: hidden;
   background: linear-gradient(#14161ad9, #14161aeb), var(--scene, none) center / cover, var(--bg);
   color: var(--text); font: .9375rem/1.6 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
 }
@@ -28,6 +28,10 @@ body, dialog { user-select: none; cursor: default; } /* A hand that moves a litt
 #safe-mode { align-self: center; margin-right: .85rem; padding: .12rem .75rem; border-radius: 1rem; background: #3c311d; color: #ffdc94; font-size: .84rem; }
 #update-pill { align-self: center; margin-right: .75rem; padding: .12rem .8rem; border: 1px solid var(--accent); border-radius: 1rem; background: #3b240ee6; color: #ffd6a0; font-size: .83rem; font-weight: 600; cursor: pointer; }
 #update-pill:hover { background: var(--accent); color: #1b1206; }
+.lang-switch { display: inline-flex; align-items: center; gap: .12rem; margin-right: .35rem; padding: .14rem; border: 1px solid var(--line); border-radius: 99rem; background: #0a0c1080; flex: none; }
+.lang-switch button { border: 0; border-radius: 99rem; padding: .14rem .5rem; background: none; color: var(--soft); font-size: .74rem; font-weight: 600; line-height: 1.25; cursor: pointer; }
+.lang-switch button:hover { color: var(--text); }
+.lang-switch button[aria-pressed="true"] { background: var(--accent); color: #1b1206; }
 /* The first line of every page: its tabs, filter, search box or title. All are at one height, and stay while the page scrolls. */
 /* As high as a row of tabs, so that every page starts at the same place. */
 #top { grid-area: 2 / 2; display: flex; align-items: center; min-height: 2.9rem; padding: 0 clamp(1rem, 4vw, 3rem); }
@@ -94,7 +98,7 @@ h3 { font-size: 1.05rem; margin: 1.5rem 0 .6rem; }
 }
 @keyframes float { 50% { transform: translateY(-.65rem) rotate(-1.5deg); } }
 #home-text { grid-column: 1 / -1; padding-right: 4rem; text-shadow: 0 1px 6px #000a; overflow-wrap: anywhere; }
-#home-text h1 { font-size: clamp(1.8rem, 5.4vh, 2.9rem); font-weight: 700; line-height: 1.25; letter-spacing: .04em; }
+#home-text h1 { font-size: clamp(1.8rem, calc(var(--app-h, 100vh) * 0.054), 2.9rem); font-weight: 700; line-height: 1.25; letter-spacing: .04em; }
 .pill { display: table; background: #0a0c10b8; border-radius: 1rem; padding: .22rem .9rem; margin-top: .5rem; max-width: 35.5rem; font-size: .92rem; text-shadow: none; }
 .pill.lead { margin-bottom: 0; }
 .save-info { display: flex; align-items: flex-start; gap: 1rem; margin-top: 1rem; }
@@ -120,7 +124,7 @@ h3 { font-size: 1.05rem; margin: 1.5rem 0 .6rem; }
 .round { width: 2.6rem; height: 2.6rem; border: 0; border-radius: 50%; background: #0a0c1080; display: grid; place-items: center; cursor: pointer; } .round:hover { background: #3a3e47; } .round:disabled { opacity: .35; cursor: default; background: #0a0c1080; }
 .news { align-self: end; background: #0a0c10b8; border: 1px solid var(--line); border-radius: var(--round); overflow: hidden; }
 .news-picture { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
-.news-picture img { display: block; width: 100%; height: clamp(4rem, 100vh - 29rem, 12.5rem); object-fit: cover; } .news-picture:has(.missing) { display: none; }
+.news-picture img { display: block; width: 100%; height: clamp(4rem, calc(var(--app-h, 100vh) - 29rem), 12.5rem); object-fit: cover; } .news-picture:has(.missing) { display: none; }
 .news .tabs { padding: .5rem .7rem 0; } .news-lines { padding: .3rem .4rem .6rem; min-height: 6.4rem; }
 .news-line { display: flex; justify-content: space-between; gap: .8rem; width: 100%; border: 0; border-radius: .4rem; background: none; padding: .15rem .8rem; text-align: left; font-size: .92rem; cursor: pointer; } .news-line:hover { background: #ffffff1a; }
 .news-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .news-line small { color: var(--soft); white-space: nowrap; font-size: .87rem; }
@@ -209,7 +213,7 @@ img.face { width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px soli
 .line { display: grid; grid-template-columns: 1fr 6.5rem auto; gap: .5rem; align-items: center; margin-bottom: .4rem; font-size: .92rem; }
 .line button { padding: .2rem .6rem; } .line small { display: block; color: var(--soft); }
 .heroes { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.2rem; align-items: start; }
-.heroes aside { --high: calc(100vh - 10.5rem); position: sticky; top: 0; } .heroes aside > .bar { flex-wrap: nowrap; margin-bottom: .6rem; } .heroes aside button { flex: none; } .heroes aside h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heroes aside { --high: calc(var(--app-h, 100vh) - 10.5rem); position: sticky; top: 0; } .heroes aside > .bar { flex-wrap: nowrap; margin-bottom: .6rem; } .heroes aside button { flex: none; } .heroes aside h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The left side has to fit above the lower edge, or it would be pushed up at the end of the page. */
 main:has(.heroes) { padding-bottom: 1.5rem; }
 .stand { height: var(--high); min-height: 14rem; } :is(.stand, .skin) .figure { width: 100%; }

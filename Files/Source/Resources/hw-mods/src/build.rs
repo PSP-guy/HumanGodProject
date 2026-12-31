@@ -390,6 +390,11 @@ impl<'a> Work<'a> {
 
     // ---- tables and texts ----
 
+    fn has_table(&self, name: &str) -> bool {
+        let key = format!("{TABLES}{name}.bytes");
+        self.game.catalog.find(&key).first().is_some()
+    }
+
     fn table_file(&self, name: &str) -> Result<(String, String)> {
         let key = format!("{TABLES}{name}.bytes");
         let place = *self.game.catalog.find(&key).first().with_context(|| format!("游戏没有数据表 {name}"))?;
@@ -1009,7 +1014,9 @@ impl<'a> Work<'a> {
             self.put_table(&file, &id, &table)?;
         }
         if !self.texts.is_empty() || !self.copies.is_empty() {
-            let done = jobs::each(LANGUAGES.to_vec(), |language| self.language(language))?;
+            let langs: Vec<_> = LANGUAGES.into_iter().filter(|l| self.has_table(l)).collect();
+            ensure!(!langs.is_empty(), "游戏没有语言数据表");
+            let done = jobs::each(langs, |language| self.language(language))?;
             self.open.extend(done);
         }
         let mut lines = String::new();

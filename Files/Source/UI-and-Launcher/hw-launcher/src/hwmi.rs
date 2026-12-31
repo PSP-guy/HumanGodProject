@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,27 +14,37 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use windows::core::HSTRING;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+};
 use windows::Win32::System::Threading::{OpenMutexW, CREATE_NO_WINDOW, SYNCHRONIZATION_SYNCHRONIZE};
 
 use crate::archive::{default_id, EntryMeta, Source};
-use crate::config::{move_new, write_atomic, LauncherConfig};
+use crate::config::{move_new, registry_text, write_atomic, LauncherConfig, Root, GAME_EXE};
 use crate::mod_zip::safe;
 use crate::mods::check_deletable;
 use crate::process::location::{directory_handle, plain_file};
 
+pub const BUILTIN_DIR: &str = "hwmi_builtin";
 pub const RUNTIME_DIR: &str = "hwmi";
 pub const MODS_DIR: &str = "hwmi_mods";
-pub const TOOL_PAGE_URL: &str = "https://gamebanana.com/tools/20672";
 pub const MODS_PAGE_URL: &str = "https://gamebanana.com/games/23295";
+const GPU_PREF_KEY: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
+const GPU_PREF_BACKUP: &str = "data/hwmi_gpu_pref.json";
 
 pub fn external_url(target: Option<&str>) -> Result<&'static str> {
-    match target.unwrap_or("tool") {
-        "tool" => Ok(TOOL_PAGE_URL),
+    match target.unwrap_or("mods") {
         "mods" => Ok(MODS_PAGE_URL),
         other => bail!("未知的 HWMI 链接目标：{other}"),
     }
+}
+
+pub fn has_builtin(home: &Path) -> bool {
+    home.join(BUILTIN_DIR).is_dir()
 }
 const REPLACED_DIR: &str = "hwmi_mods_replaced";
 const LOADER_EXE: &str = "3DMigoto Loader.exe";
@@ -82,6 +93,7 @@ pub struct HwmiModView {
 #[derive(Debug, Clone, Serialize)]
 pub struct HwmiStatus {
     pub installed: bool,
+    pub builtin: bool,
     pub version: Option<String>,
     pub enabled: bool,
     pub require_admin: bool,
@@ -239,7 +251,9 @@ fn parse_hwmi_version(main_ini: &str) -> Option<String> {
         if let Some(pos) = trimmed.find("\"HWMI ") {
             let rest = &trimmed[pos + 6..];
             let ver = rest.split(|c: char| c.is_whitespace() || c == '"').next().unwrap_or_default();
-            if !ver.is_empty() && ver.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            if ver.starts_with(|c: char| c.is_ascii_digit())
+                && ver.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            {
                 return Some(ver.to_string());
             }
         }
@@ -359,8 +373,17 @@ pub fn render_d3dx_ini(origin: &str, enabled_mods: &[String], require_admin: boo
                 } else if section.eq_ignore_ascii_case("include") && k.eq_ignore_ascii_case("include_recursive") {
                     emit_includes(&mut out, &mut wrote_includes);
                     continue;
+                } else if section.eq_ignore_ascii_case("system") && k.eq_ignore_ascii_case("load_library_redirect") {
+                    out.push_str("; [HWPS] ");
+                    out.push_str(stripped);
+                    out.push_str(if line_eol.is_empty() { eol } else { line_eol });
+                    continue;
                 } else if section.eq_ignore_ascii_case("logging") && k.eq_ignore_ascii_case("calls") {
                     out.push_str("calls = 0");
+                    out.push_str(if line_eol.is_empty() { eol } else { line_eol });
+                    continue;
+                } else if section.eq_ignore_ascii_case("logging") && k.eq_ignore_ascii_case("log_level") {
+                    out.push_str("log_level = disabled");
                     out.push_str(if line_eol.is_empty() { eol } else { line_eol });
                     continue;
                 }
@@ -471,8 +494,220 @@ fn scan_mods_dir(home: &Path) -> (Vec<HwmiModView>, Option<String>) {
     (views, choice_err)
 }
 
-pub fn status(home: &Path, cfg: &LauncherConfig, safe_mode: bool) -> HwmiStatus {
+fn sha256_file(path: &Path) -> Result<Option<[u8; 32]>> {
+    let Some(mut f) = plain_file(path)? else {
+        return Ok(None);
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(Some(hasher.finalize().into()));
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+fn sync_builtin_tree(src_root: &Path, src: &Path, dst_root: &Path, depth: usize, changed: &mut bool) -> Result<()> {
+    ensure!(depth <= 16, "hwmi_builtin 目录层级过深");
+    let _guard = directory_handle(src)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            bail!("hwmi_builtin 包含不受支持的符号链接：{}", entry.path().display());
+        }
+        let path = entry.path();
+        let rel = path.strip_prefix(src_root)?;
+        let dst = dst_root.join(rel);
+        if ft.is_dir() {
+            fs::create_dir_all(&dst)?;
+            sync_builtin_tree(src_root, &path, dst_root, depth + 1, changed)?;
+        } else if ft.is_file() {
+            let mut src_file = plain_file(&path)?.with_context(|| format!("无法读取 {}", path.display()))?;
+            let mut bytes = Vec::new();
+            src_file.read_to_end(&mut bytes)?;
+            let src_hash: [u8; 32] = Sha256::digest(&bytes).into();
+            let same = sha256_file(&dst).ok().flatten().is_some_and(|h| h == src_hash);
+            if !same {
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                write_atomic(&dst, &bytes)?;
+                *changed = true;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Syncs immutable built-in HWMI files (`hwmi_builtin/`) into mutable `hwmi/` while preserving user `d3dx_user.ini` and `hwmi_mods/`.
+pub fn ensure_builtin_runtime(home: &Path, require_admin: bool) -> Result<bool> {
+    let builtin = home.join(BUILTIN_DIR);
+    if !builtin.is_dir() {
+        return Ok(false);
+    }
     let runtime_dir = home.join(RUNTIME_DIR);
+    fs::create_dir_all(&runtime_dir)?;
+    let _rt_guard = directory_handle(&runtime_dir)?;
+    let mut changed = false;
+    sync_builtin_tree(&builtin, &builtin, &runtime_dir, 0, &mut changed)?;
+    // Remove legacy bundled d3dcompiler_47.dll so custom XXMI loads Windows System32's up-to-date D3DCompiler_47.dll.
+    let stale_compiler = runtime_dir.join("d3dcompiler_47.dll");
+    if !builtin.join("d3dcompiler_47.dll").exists() && stale_compiler.is_file() {
+        let _ = fs::remove_file(&stale_compiler);
+    }
+    if changed || !runtime_dir.join(D3DX_INI).is_file() {
+        sync_d3dx_ini(home, require_admin)?;
+    }
+    Ok(true)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GpuPrefBackup {
+    exe_path: String,
+    previous: Option<String>,
+    applied: String,
+}
+
+fn normalize_registry_exe_path(path: &Path) -> String {
+    let raw = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = raw.to_string_lossy();
+    let stripped = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    stripped.replace('/', "\\")
+}
+
+/// Merges `SwapEffectUpgradeEnable=0` and `GpuPreference=2` into a Windows `UserGpuPreferences` value string.
+pub(crate) fn merge_gpu_preference(existing: Option<&str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(raw) = existing {
+        for token in raw.split(';') {
+            let trimmed = token.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed.split_once('=').map_or(trimmed, |(k, _)| k.trim());
+            if key.eq_ignore_ascii_case("SwapEffectUpgradeEnable") || key.eq_ignore_ascii_case("GpuPreference") {
+                continue;
+            }
+            parts.push(trimmed.to_string());
+        }
+    }
+    parts.push("SwapEffectUpgradeEnable=0".into());
+    parts.push("GpuPreference=2".into());
+    let mut out = parts.join(";");
+    out.push(';');
+    out
+}
+
+fn set_hkcu_string(subkey: &str, name: &str, value: &str) -> Result<()> {
+    let subkey = HSTRING::from(subkey);
+    let name = HSTRING::from(name);
+    let mut wide: Vec<u16> = std::ffi::OsStr::new(value).encode_wide().chain([0]).collect();
+    let mut hkey = HKEY::default();
+    // SAFETY: `subkey`, `name`, and `wide` outlive the calls; `hkey` is closed before returning.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &subkey,
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut hkey,
+            None,
+        )
+        .ok()
+        .context("无法打开或创建 DirectX UserGpuPreferences 注册表项")?;
+        let bytes = std::slice::from_raw_parts(wide.as_mut_ptr().cast::<u8>(), wide.len() * 2);
+        let res = RegSetValueExW(hkey, &name, None, REG_SZ, Some(bytes));
+        let _ = RegCloseKey(hkey);
+        res.ok().context("无法写入 DirectX UserGpuPreferences 注册表值")?;
+    }
+    Ok(())
+}
+
+fn delete_hkcu_value(subkey: &str, name: &str) -> Result<()> {
+    let subkey = HSTRING::from(subkey);
+    let name = HSTRING::from(name);
+    let mut hkey = HKEY::default();
+    // SAFETY: `subkey` and `name` outlive the calls; `hkey` is closed if opened.
+    unsafe {
+        let open = RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, None, KEY_SET_VALUE, &mut hkey);
+        if open == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        open.ok().context("无法打开 DirectX UserGpuPreferences 注册表项")?;
+        let del = RegDeleteValueW(hkey, &name);
+        let _ = RegCloseKey(hkey);
+        if del == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        del.ok().context("无法还原删除 DirectX UserGpuPreferences 注册表值")?;
+    }
+    Ok(())
+}
+
+/// Applies or cleanly restores the per-app Windows 11 DXGI flip-queue safeguard for `HorizonWalker.exe` under HKCU.
+pub fn sync_gpu_preference(home: &Path, game_dir: &Path, enable: bool) -> Result<()> {
+    let backup_path = home.join(GPU_PREF_BACKUP);
+    let exe_path = normalize_registry_exe_path(&game_dir.join(GAME_EXE));
+    let existing_backup: Option<GpuPrefBackup> = plain_file(&backup_path)?
+        .and_then(|f| serde_json::from_reader(BufReader::new(f)).ok());
+
+    if enable {
+        let current = registry_text(Root::User, GPU_PREF_KEY, &exe_path);
+        let desired = merge_gpu_preference(current.as_deref());
+        let need_new_backup = match &existing_backup {
+            Some(b) => !b.exe_path.eq_ignore_ascii_case(&exe_path),
+            None => true,
+        };
+        if need_new_backup {
+            if let Some(parent) = backup_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let record = GpuPrefBackup {
+                exe_path: exe_path.clone(),
+                previous: current.clone(),
+                applied: desired.clone(),
+            };
+            write_atomic(&backup_path, &serde_json::to_vec_pretty(&record)?)?;
+        } else if let Some(mut b) = existing_backup {
+            if b.applied != desired {
+                b.applied = desired.clone();
+                write_atomic(&backup_path, &serde_json::to_vec_pretty(&b)?)?;
+            }
+        }
+        if current.as_deref() != Some(desired.as_str()) {
+            set_hkcu_string(GPU_PREF_KEY, &exe_path, &desired)?;
+            tracing::info!("hwmi: applied UserGpuPreferences ({desired}) for {exe_path}");
+        }
+        return Ok(());
+    }
+
+    let Some(backup) = existing_backup else {
+        return Ok(());
+    };
+    let current = registry_text(Root::User, GPU_PREF_KEY, &backup.exe_path);
+    if current.as_deref() == Some(backup.applied.as_str()) {
+        match &backup.previous {
+            Some(prev) => set_hkcu_string(GPU_PREF_KEY, &backup.exe_path, prev)?,
+            None => delete_hkcu_value(GPU_PREF_KEY, &backup.exe_path)?,
+        }
+        tracing::info!("hwmi: restored UserGpuPreferences for {}", backup.exe_path);
+    }
+    let _ = fs::remove_file(&backup_path);
+    Ok(())
+}
+
+pub fn status(home: &Path, cfg: &LauncherConfig, safe_mode: bool) -> HwmiStatus {
+    let builtin = has_builtin(home);
+    let runtime_dir = home.join(RUNTIME_DIR);
+    if !safe_mode && builtin && !runtime_dir.exists() {
+        let _ = ensure_builtin_runtime(home, cfg.hwmi_require_admin);
+    }
     let (installed, version, rt_problem) = if runtime_dir.exists() {
         match validate_runtime_dir(&runtime_dir) {
             Ok(ver) => (true, ver, None),
@@ -484,6 +719,7 @@ pub fn status(home: &Path, cfg: &LauncherConfig, safe_mode: bool) -> HwmiStatus 
     if safe_mode {
         return HwmiStatus {
             installed,
+            builtin,
             version,
             enabled: false,
             require_admin: cfg.hwmi_require_admin,
@@ -494,6 +730,7 @@ pub fn status(home: &Path, cfg: &LauncherConfig, safe_mode: bool) -> HwmiStatus 
     let (mods, mod_problem) = scan_mods_dir(home);
     HwmiStatus {
         installed,
+        builtin,
         version,
         enabled: cfg.hwmi_enabled,
         require_admin: cfg.hwmi_require_admin,
@@ -512,6 +749,7 @@ pub fn diagnostics(home: &Path, cfg: &LauncherConfig, safe_mode: bool) -> serde_
         .collect();
     serde_json::json!({
         "installed": st.installed,
+        "builtin": st.builtin,
         "version": st.version,
         "enabled": st.enabled,
         "require_admin": st.require_admin,
@@ -887,7 +1125,7 @@ pub fn will_arm(home: &Path, cfg: &LauncherConfig) -> bool {
     if !cfg.hwmi_enabled {
         return false;
     }
-    if !home.join(RUNTIME_DIR).is_dir() {
+    if !home.join(RUNTIME_DIR).is_dir() && !has_builtin(home) {
         return false;
     }
     let (mods, mod_problem) = scan_mods_dir(home);
@@ -898,6 +1136,9 @@ pub fn will_arm(home: &Path, cfg: &LauncherConfig) -> bool {
 pub fn arm_loader(home: &Path, cfg: &LauncherConfig) -> Result<Option<LoaderHandle>> {
     if !cfg.hwmi_enabled {
         return Ok(None);
+    }
+    if has_builtin(home) {
+        ensure_builtin_runtime(home, cfg.hwmi_require_admin)?;
     }
     let runtime_dir = home.join(RUNTIME_DIR);
     if !runtime_dir.is_dir() {
@@ -1313,11 +1554,70 @@ filename = body.dds\r\n";
 
     #[test]
     fn external_url_only_allows_known_hwmi_pages() {
-        assert_eq!(external_url(None).unwrap(), TOOL_PAGE_URL);
-        assert_eq!(external_url(Some("tool")).unwrap(), TOOL_PAGE_URL);
+        assert_eq!(external_url(None).unwrap(), MODS_PAGE_URL);
         assert_eq!(external_url(Some("mods")).unwrap(), MODS_PAGE_URL);
+        assert!(external_url(Some("tool")).is_err());
         assert!(external_url(Some("https://evil.example")).is_err());
         assert!(external_url(Some("")).is_err());
+    }
+
+    #[test]
+    fn merge_gpu_preference_sets_flags_and_preserves_unrelated_tokens() {
+        assert_eq!(merge_gpu_preference(None), "SwapEffectUpgradeEnable=0;GpuPreference=2;");
+        assert_eq!(merge_gpu_preference(Some("")), "SwapEffectUpgradeEnable=0;GpuPreference=2;");
+        assert_eq!(
+            merge_gpu_preference(Some("AutoHDREnable=0;GpuPreference=1;SwapEffectUpgradeEnable=1;")),
+            "AutoHDREnable=0;SwapEffectUpgradeEnable=0;GpuPreference=2;"
+        );
+        assert_eq!(
+            merge_gpu_preference(Some("VRROptimizeEnable=0")),
+            "VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;GpuPreference=2;"
+        );
+    }
+
+    #[test]
+    fn parse_version_and_builtin_runtime_sync_preserve_user_files() {
+        assert_eq!(
+            parse_hwmi_version("data = \"HWMI 1.0.1-HWPS (PRESS F12 TO SHOW GUIDE)\"\n").as_deref(),
+            Some("1.0.1-HWPS")
+        );
+        let ini_with_legacy = "[Loader]\ntarget = HorizonWalker.exe\n[Include]\ninclude_recursive = Mods\n\
+            [System]\nload_library_redirect = 2\n[Logging]\nlog_level = debug\ncalls = 1\n";
+        let rendered = render_d3dx_ini(ini_with_legacy, &[], false).unwrap();
+        assert!(rendered.contains("; [HWPS] load_library_redirect = 2"));
+        assert!(rendered.contains("log_level = disabled") && !rendered.contains("log_level = debug"));
+        assert!(rendered.contains("calls = 0"));
+
+        let home = TempHome::new("builtin_sync");
+        let builtin = home.path().join(BUILTIN_DIR);
+        fs::create_dir_all(builtin.join("Core/HWMI")).unwrap();
+        fs::write(builtin.join(LOADER_EXE), mock_pe(false, b"Local\\3DMigotoLoader")).unwrap();
+        fs::write(builtin.join(D3D11_DLL), mock_pe(true, b"CBTProc\0HWPS_V1")).unwrap();
+        fs::write(builtin.join(D3DX_ORIGIN_INI), SAMPLE_D3DX).unwrap();
+        fs::write(
+            builtin.join(MAIN_INI_REL),
+            "namespace = HWMI\n[ResourceVersionNotification]\ndata = \"HWMI 1.0.1-HWPS (PRESS F12)\"\n",
+        )
+        .unwrap();
+
+        // Pre-populate a user file and a stale d3dcompiler_47.dll in hwmi/
+        let rt = home.path().join(RUNTIME_DIR);
+        fs::create_dir_all(&rt).unwrap();
+        fs::write(rt.join("d3dx_user.ini"), "persist_var = 1\n").unwrap();
+        fs::write(rt.join("d3dcompiler_47.dll"), b"stale").unwrap();
+
+        assert!(ensure_builtin_runtime(home.path(), false).unwrap());
+        assert_eq!(fs::read_to_string(rt.join("d3dx_user.ini")).unwrap(), "persist_var = 1\n");
+        assert!(!rt.join("d3dcompiler_47.dll").exists());
+        assert!(rt.join(D3DX_INI).is_file());
+        let st = status(home.path(), &LauncherConfig::default(), false);
+        assert!(st.installed && st.builtin && st.version.as_deref() == Some("1.0.1-HWPS") && st.problem.is_none());
+
+        // Updating builtin DLL propagates automatically on next sync.
+        let dll_v2 = mock_pe(true, b"CBTProc\0HWPS_V2");
+        fs::write(builtin.join(D3D11_DLL), &dll_v2).unwrap();
+        assert!(ensure_builtin_runtime(home.path(), false).unwrap());
+        assert_eq!(fs::read(rt.join(D3D11_DLL)).unwrap(), dll_v2);
     }
 
     #[test]

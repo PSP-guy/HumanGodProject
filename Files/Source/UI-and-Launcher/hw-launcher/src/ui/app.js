@@ -10,16 +10,17 @@ function el(tag, props = {}, ...children) {
   const node = document.createElement(name || "div");
   if (classes.length) node.className = classes.join(" ");
   for (const [key, value] of Object.entries(props)) {
-    if (key.includes("-") || key === "role") node.setAttribute(key, value);
-    else node[key] = value;
+    const val = (key === "title" || key === "aria-label" || key === "placeholder") ? trUi(value) : value;
+    if (key.includes("-") || key === "role") node.setAttribute(key, val);
+    else node[key] = val;
   }
-  node.append(...children.flat(Infinity).filter((c) => c != null && c !== false));
+  node.append(...children.flat(Infinity).filter((c) => c != null && c !== false).map((c) => (typeof c === "string" ? trUi(c) : c)));
   return node;
 }
 
 function toast(text, bad = false) {
   if (!text) return;
-  const node = el("div" + (bad ? ".bad" : ""), { onclick: () => node.remove() }, text);
+  const node = el("div" + (bad ? ".bad" : ""), { onclick: () => node.remove() }, trUi(text));
   $("toasts").append(node);
   setTimeout(() => node.remove(), bad ? 12000 : 5000);
 }
@@ -109,9 +110,9 @@ async function call(path, body) {
   try {
     answer = await fetch("/api/launcher/" + path, options);
   } catch {
-    throw new Error("本地服务没有响应，请重新打开启动器");
+    throw new Error(tr("本地服务没有响应，请重新打开启动器", "Local server is not responding. Please reopen the launcher."));
   }
-  if (!answer.ok) throw new Error(await answer.text() || "操作没有成功");
+  if (!answer.ok) throw new Error(await answer.text() || tr("操作没有成功", "Action failed"));
   return answer.json();
 }
 
@@ -140,7 +141,7 @@ function choose(title, body, choices, field) {
   if (!dialog.open) choose.settle?.();
   dialog.className = "";
   dialog.onkeydown = null;
-  $("dialog-title").textContent = title;
+  $("dialog-title").textContent = trUi(title);
   $("dialog-body").replaceChildren(...[body, field].flat().filter(Boolean));
   const buttons = choices.map(([text, look, , props], i) => el("button." + look, { value: String(i), ...props }, text));
   const no = el("button.plain", { value: "", formNoValidate: true }, buttons.length ? "取消" : "关闭");
@@ -172,33 +173,38 @@ async function ask(title, body, ok, { danger = false, input } = {}) {
   return isYes && (field ? field.value : true);
 }
 
-const number = new Intl.NumberFormat("zh-CN");
-
 function when(ms) {
   const date = new Date(ms), today = new Date();
-  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const locale = isEn() ? "en-US" : "zh-CN";
+  const time = date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
   const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400000);
-  if (days === 0) return "今天 " + time;
-  if (days === 1) return "昨天 " + time;
+  if (days === 0) return tr("今天 ", "Today ") + time;
+  if (days === 1) return tr("昨天 ", "Yesterday ") + time;
   const year = date.getFullYear() === today.getFullYear() ? undefined : "numeric";
-  return date.toLocaleDateString("zh-CN", { year, month: "long", day: "numeric" }) + " " + time;
+  return date.toLocaleDateString(locale, { year, month: isEn() ? "short" : "long", day: "numeric" }) + " " + time;
 }
 
 const KINDS = {
   local_save: "手动备份", auto: "自动备份", before_reset: "重新开始之前", before_restore: "更换存档之前",
   before_upgrade: "程序升级之前", before_edit: "修改之前", edited: "修改过的备份", imported: "导入的存档",
 };
-const kindOf = (file) => KINDS[file.replace(/_\d+(_\d+)?\.db$/, "")] ?? "备份";
+const kindOf = (file) => trUi(KINDS[file.replace(/_\d+(_\d+)?\.db$/, "")] ?? "备份");
 const titleOf = (save) => save.name || kindOf(save.file);
 
 // ---- state shared by the pages ----
 
 let status = null;
 let catalog = null;
+let catalogLang = null;
 let current = "home";
 
 const locked = () => status && ["running", "starting"].includes(status.game);
-const getCatalog = async () => (catalog ??= await call("catalog"));
+const getCatalog = async () => {
+  if (catalog && catalogLang === currentLang) return catalog;
+  catalogLang = currentLang;
+  catalog = await call(`catalog?lang=${encodeURIComponent(currentLang)}`);
+  return catalog;
+};
 
 /** Whether a number of `kind` (heroes, things, skins) comes from a mod. */
 const isOfMod = (kind, id) => {
@@ -224,7 +230,7 @@ function icon(folder, ...files) {
     if (file) return void (image.src = `/assets/${path.split("/").map(encodeURIComponent).join("/")}.png`);
     image.onerror = null;
     image.src = MISSING;
-    image.title = "游戏里没有这张图";
+    image.title = trUi("游戏里没有这张图");
     image.classList.add("missing");
   };
   image.onerror = next;
@@ -293,8 +299,9 @@ const OF_MODS = "该存档有Mod物品";
 
 /** What is being made for the mods, and how far it is. */
 const preparing = () => {
-  const { step, done, all } = status.progress ?? {};
-  return (step || "正在准备 Mod") + (all ? `（${done} / ${all}）` : "");
+  const { step, done, all } = status?.progress ?? {};
+  const label = step ? trUi(step) : tr("正在准备 Mod", "Preparing Mods");
+  return label + (all ? (isEn() ? ` (${done} / ${all})` : `（${done} / ${all}）`) : "");
 };
 
 /** The mods a backup has things of, and what happens to those. */
@@ -307,7 +314,7 @@ async function modsOf(save) {
   };
   const mods = await call("mods-in-save?file=" + encodeURIComponent(save.file));
   return mods.length > 0 && el("div.notice", {}, el("b", {}, "这份存档里有这些 Mod 的东西："),
-    mods.map((m) => el("p", {}, `${m.name}（${m.things.join("、")}）`, el("br"), el("small", {}, what[m.presence]))));
+    mods.map((m) => el("p", {}, isEn() ? `${m.name} (${m.things.join(", ")})` : `${m.name}（${m.things.join("、")}）`, el("br"), el("small", {}, what[m.presence]))));
 }
 
 /** A round button with a menu. `entries` makes its buttons when it opens. */
@@ -342,11 +349,11 @@ function configBox(name, choices) {
 
 async function backupNow() {
   if (status?.safe_mode) throw new Error("安全模式使用临时副本，请返回正常模式管理存档。");
-  const name = await ask("备份当前存档", el("p.lead", {}, "取个名字，方便以后找。"), "备份", { input: "手动备份" });
+  const name = await ask("备份当前存档", el("p.lead", {}, "取个名字，方便以后找。"), "备份", { input: tr("手动备份", "Manual Backup") });
   return name ? call("backup", { name }) : null;
 }
 
-const safeNote = "安全模式 · 本次暂停 Mod、HWMI 和 BepInEx。正在使用存档副本，本次进度不会写回原档。";
+const safeNote = "安全模式 · 本次暂停 Mod 和 HWMI。正在使用存档副本，本次进度不会写回原档。";
 
 function modeButton(look) {
   const safe = status?.safe_mode;
@@ -354,13 +361,13 @@ function modeButton(look) {
   return button(look, label, async () => {
     if (locked()) throw new Error("请先退出游戏，再切换模式。");
     if (!window.ipc) {
-      const hint = safe ? "退出后正常打开启动器。" : "退出后用 HorizonWalkerPS.exe --safe-mode 启动。";
+      const hint = safe ? tr("退出后正常打开启动器。", "Exit and reopen the launcher normally.") : tr("退出后用 HorizonWalkerPS.exe --safe-mode 启动。", "Exit and launch with HorizonWalkerPS.exe --safe-mode.");
       await choose(label, el("p", {}, hint), []);
       return;
     }
     const note = safe
       ? "重启后使用原存档和原来的 Mod 启用顺序。本次排查进度会丢弃。"
-      : "启动器将重启一次，暂停 Mod、HWMI 和 BepInEx。你可以使用当前存档的临时副本测试游戏，进度不会写回原档。下次正常打开时恢复原设置。";
+      : "启动器将重启一次，暂停 Mod 和 HWMI。你可以使用当前存档的临时副本测试游戏，进度不会写回原档。下次正常打开时恢复原设置。";
     if (await ask(label, el("p", {}, note), "重启启动器")) window.ipc.postMessage("switch-mode");
   });
 }
@@ -417,7 +424,8 @@ function renderUpdatePill() {
       title: "点击查看 GitHub 新版本说明并下载",
       onclick: () => showUpdateDialog(),
     });
-    pill.textContent = `发现新版本 v${updateInfo.latest}`;
+    pill.title = trUi("点击查看 GitHub 新版本说明并下载");
+    pill.textContent = tr(`发现新版本 v${updateInfo.latest}`, `Update v${updateInfo.latest}`);
     if (!existing) bar.prepend(pill);
   } else {
     existing?.remove();
@@ -435,8 +443,8 @@ function renderHomeUpdate() {
   box.hidden = false;
   box.replaceChildren(
     el("div", {},
-      el("b", {}, `发现新版本 v${updateInfo.latest}`),
-      el("small", {}, `当前 v${updateInfo.current}${updateInfo.published_at ? ` · ${updateInfo.published_at}` : ""}`)),
+      el("b", {}, tr(`发现新版本 v${updateInfo.latest}`, `New Version v${updateInfo.latest}`)),
+      el("small", {}, tr(`当前 v${updateInfo.current}`, `Current v${updateInfo.current}`) + (updateInfo.published_at ? ` · ${updateInfo.published_at}` : ""))),
     el("div.buttons", {},
       el("button.go.small", { type: "button", onclick: () => openProjectPage("latest") }, "前往下载"),
       el("button.plain.small", { type: "button", onclick: () => showUpdateDialog() }, "更新说明"),
@@ -450,14 +458,14 @@ async function showUpdateDialog(info = updateInfo) {
   if (!info || info.state !== "update_available") return;
   const url = info.url || PROJECT_RELEASES_URL;
   const body = [
-    el("p", {}, `当前版本：v${info.current} → GitHub 最新版本：`, el("b", { style: "color:var(--accent)" }, `v${info.latest}`)),
+    el("p", {}, tr(`当前版本：v${info.current} → GitHub 最新版本：`, `Current: v${info.current} → Latest on GitHub: `), el("b", { style: "color:var(--accent)" }, `v${info.latest}`)),
     info.published_at && el("p.lead", { style: "margin:.2rem 0 .6rem" }, `发布日期：${info.published_at}`),
     info.notes && el("pre.update-notes", {}, info.notes),
     el("p.lead", { style: "margin:.7rem 0 0" }, "提示：升级时请保留旧文件夹，把新版解压到空目录后按说明迁移存档与 Mod，原进度不会丢失。"),
     el("div.buttons", { style: "margin-top:.6rem" },
-      el("button.plain.small", { type: "button", onclick: () => copyText(url, "下载链接") }, "复制发布页链接")),
+      el("button.plain.small", { type: "button", onclick: () => copyText(url, tr("下载链接", "Release URL")) }, "复制发布页链接")),
   ].filter(Boolean);
-  const chosen = await choose(info.title || `发现新版本 v${info.latest}`, body, [["前往 GitHub 下载", "go"]]);
+  const chosen = await choose(info.title || tr(`发现新版本 v${info.latest}`, `Update Available v${info.latest}`), body, [["前往 GitHub 下载", "go"]]);
   if (chosen === 0) openProjectPage("latest");
 }
 
@@ -469,8 +477,8 @@ async function checkUpdates(force = false, silent = false) {
   try {
     updateInfo = await (force ? call("check-update", {}) : call("update"));
     if (!silent) {
-      if (updateInfo.state === "update_available") toast(`发现新版本 v${updateInfo.latest}，可在下方或顶部点开下载`);
-      else if (updateInfo.state === "up_to_date") toast(`当前已是最新版本（v${updateInfo.current}）`);
+      if (updateInfo.state === "update_available") toast(tr(`发现新版本 v${updateInfo.latest}，可在下方或顶部点开下载`, `Update v${updateInfo.latest} available—click the banner above or below to download.`));
+      else if (updateInfo.state === "up_to_date") toast(tr(`当前已是最新版本（v${updateInfo.current}）`, `Already up to date (v${updateInfo.current}).`));
       else if (updateInfo.state === "offline") toast(updateInfo.message);
       else toast(updateInfo.message || "检查更新失败", true);
     }
@@ -510,18 +518,18 @@ pages.home = {
         el("span.disclaimer-badge", {}, "免费声明"),
         "本工具完全免费开源。如果你花钱买了这个工具，你被骗了，请立刻去退款！"),
       el("div.home-disclaimer-meta", {},
-        el("span", {}, "GitHub：",
+        el("span", {}, "GitHub: ",
           el("button.inline-link", {
             type: "button", title: PROJECT_REPO_URL,
             onclick: () => openProjectPage("repo"),
           }, "PSP-guy/HumanGodProject"),
           " ",
-          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_REPO_URL, "GitHub 链接") }, "复制")),
-        el("span", {}, `QQ 群：${PROJECT_QQ_GROUP} `,
-          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_QQ_GROUP, "QQ 群号") }, "复制")),
-        el("span", {}, "出 Bug 请点 ",
+          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_REPO_URL, tr("GitHub 链接", "GitHub URL")) }, "复制")),
+        el("span", {}, tr(`QQ 群：${PROJECT_QQ_GROUP} `, `QQ Group: ${PROJECT_QQ_GROUP} `),
+          el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_QQ_GROUP, tr("QQ 群号", "QQ Group ID")) }, "复制")),
+        el("span", {}, tr("出 Bug 请点 ", "Found a bug? "),
           el("button.inline-link", { type: "button", onclick: () => exportLog().then((d) => toast(d?.message)).catch((e) => toast(e.message, true)) }, "导出错误日志"),
-          " 发给 ", el("b", {}, "阿爆"))),
+          tr(" 发给 ", " & send to "), el("b", {}, tr("阿爆", "Abao / GitHub Issues")))),
       el("div.home-update", { id: "home-update", hidden: true }));
     page.append(el("div.home", {},
       el("div.guest-stage", {}, speech, guest),
@@ -540,8 +548,8 @@ pages.home = {
       missing: ["没有找到游戏", problem || "没在 Steam 里找到地平线行者，请选择游戏所在的文件夹。"],
       blocked: ["现在还不能开始", problem],
       damaged: ["程序文件不完整", problem],
-      preparing: ["正在准备 Mod", `${preparing()}。Mod 更新后的第一次会久一点，完成后就能开始。`],
-      ready: [save?.registered ? `欢迎回来，${save.nickname}` : "欢迎来到地平线行者", status.safe_mode ? "本次暂停 Mod、HWMI 和 BepInEx，退出后丢弃测试进度。" : "一切正常，可以开始。"],
+      preparing: ["正在准备 Mod", tr(`${preparing()}。Mod 更新后的第一次会久一点，完成后就能开始。`, `${preparing()}. First run after updating Mods takes a little longer.`)],
+      ready: [save?.registered ? `欢迎回来，${save.nickname}` : "欢迎来到地平线行者", status.safe_mode ? "本次暂停 Mod 和 HWMI，退出后丢弃测试进度。" : "一切正常，可以开始。"],
       starting: ["正在启动游戏", "补丁已装好，正在等 Steam 打开游戏。第一次可能要等一会儿。"],
       running: ["游戏运行中", connected ? "已连接。游戏过程中请不要关闭启动器。" : "正在等游戏连接。请不要关闭启动器。"],
     };
@@ -579,24 +587,25 @@ pages.home = {
     const lists = {
       活动: () => {
         const event = events?.events.find((e) => e.id === events.running), latest = events?.events.find((e) => e.is_latest);
-        const round = events?.round ? ` · 多巴胺${roundName(events.round)}` : "";
+        const round = events?.round ? tr(` · 多巴胺${roundName(events.round)}`, ` · Dopamine ${roundName(events.round)}`) : "";
         return [
-          event ? line(eventTitle(event) + round, events.is_permanent ? "永久开放" : `到 ${shortDay(event.end_ms)}`, "events") : line(eventNow(events), "", "events"),
-          latest && latest !== event && line(`最新一期：${eventTitle(latest)}`, `到 ${shortDay(latest.end_ms)}`, "events"),
+          event ? line(eventTitle(event) + round, events.is_permanent ? "永久开放" : tr(`到 ${shortDay(event.end_ms)}`, `Until ${shortDay(event.end_ms)}`), "events") : line(eventNow(events), "", "events"),
+          latest && latest !== event && line(tr(`最新一期：${eventTitle(latest)}`, `Latest: ${eventTitle(latest)}`), tr(`到 ${shortDay(latest.end_ms)}`, `Until ${shortDay(latest.end_ms)}`), "events"),
         ];
       },
       公告: async () => {
         const notices = await readNews();
-        return notices.length ? notices.slice(0, 3).map((n) => line(`官方 · ${n.title}`, n.day, () => openNews(n.id)))
+        return notices.length ? notices.slice(0, 3).map((n) => line(tr(`官方 · ${n.title}`, `Official · ${n.title}`), n.day, () => openNews(n.id)))
           : [line("现在读取不到，点这里打开 Steam 公告页", "", () => openNews())];
       },
       常见问题: () => FAQ.slice(0, 3).map(([question]) => line(question, "", "help")),
     };
     const box = el("div.news-lines");
-    const tabs = Object.keys(lists).map((name) => el("button", { type: "button", onclick: () => { this.tab = name; fade(() => box, draw, { hasCopy: false }); } }, name));
+    const keys = Object.keys(lists);
+    const tabs = keys.map((name) => el("button", { type: "button", onclick: () => { this.tab = name; fade(() => box, draw, { hasCopy: false }); } }, name));
     const draw = async () => {
       const { tab } = this;
-      tabs.forEach((t) => t.setAttribute("aria-pressed", t.textContent === tab));
+      tabs.forEach((t, i) => t.setAttribute("aria-pressed", keys[i] === tab));
       let lines = lists[tab]();
       if (lines instanceof Promise) {
         box.replaceChildren(line("正在读取…", ""));
@@ -633,29 +642,37 @@ async function readNews() {
 
 const openNews = (id) => call("open-news", { id }).catch((e) => toast(e.message, true));
 
-const shortDay = (ms) => new Date(ms).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
+const shortDay = (ms) => new Date(ms).toLocaleDateString(isEn() ? "en-US" : "zh-CN", { month: isEn() ? "short" : "long", day: "numeric" });
 /** "2026-01-05" as 2026.1.5. */
 const day = (date) => date.split("-").map(Number).join(".");
 
-const channelTitle = (e) => `${e.channel[0]}（第 ${e.channel[1]} 届）`;
+const channelTitle = (e) => isEn() ? `${e.channel[0]} (Season ${e.channel[1]})` : `${e.channel[0]}（第 ${e.channel[1]} 届）`;
 
 /** Some events were held more than once under the same name, so the part and the month belong to it. */
 const eventName = (e) => e.part ? `${e.name} · ${e.part}` : e.name;
 const eventTitle = (e) => {
   const [year, month] = e.ran[0].split("-").map(Number);
-  return e.is_activity ? `${eventName(e)}（${year} 年 ${month} 月）` : channelTitle(e);
+  return e.is_activity
+    ? (isEn() ? `${eventName(e)} (${year}-${String(month).padStart(2, "0")})` : `${eventName(e)}（${year} 年 ${month} 月）`)
+    : channelTitle(e);
 };
 
 /** One of several challenges of an event, counted from 1. */
-const roundName = (n) => `第${"一二三四五六七八九"[n - 1] ?? n}期`;
+const roundName = (n) => isEn() ? `Round ${n}` : `第${"一二三四五六七八九"[n - 1] ?? n}期`;
 
 /** What is open now, as a text or as its picture. */
 function eventNow(events, isPicture = false) {
   const event = events?.events.find((e) => e.id === events.running);
   if (isPicture) return event ? icon("live_event_banners", event.is_activity ? event.banner : CHANNEL_BANNER) : "";
-  if (!events) return "存档读取不了，看不到活动";
-  if (events.is_permanent) return [event ? eventTitle(event) : "活动", events.round && `多巴胺${roundName(events.round)}`, "永久开放"].filter(Boolean).join("，");
-  return event ? `${eventTitle(event)}，按原版日期开放到 ${when(event.end_ms)}` : "按原版日期，现在没有活动";
+  if (!events) return tr("存档读取不了，看不到活动", "Cannot read save; events unavailable.");
+  if (events.is_permanent) {
+    return isEn()
+      ? [event ? eventTitle(event) : "Event", events.round && `Dopamine ${roundName(events.round)}`, "Permanent"].filter(Boolean).join(", ")
+      : [event ? eventTitle(event) : "活动", events.round && `多巴胺${roundName(events.round)}`, "永久开放"].filter(Boolean).join("，");
+  }
+  return event
+    ? tr(`${eventTitle(event)}，按原版日期开放到 ${when(event.end_ms)}`, `${eventTitle(event)} (original schedule until ${when(event.end_ms)})`)
+    : tr("按原版日期，现在没有活动", "No event active on the original calendar today.");
 }
 
 const CHANNEL_BANNER = "Event_Dopamine";
@@ -695,14 +712,15 @@ pages.events = {
     const face = (e, isChannel) => {
       const progress = isChannel ? e.challenge_progress : e.story_progress;
       const [from, until] = e.ran;
-      const which = isChannel ? `第 ${e.channel[1]} 届` : e.part;
-      const length = until && `原版持续 ${Math.round((Date.parse(until) - Date.parse(from)) / 864e5)} 天`;
+      const which = isChannel ? tr(`第 ${e.channel[1]} 届`, `Season ${e.channel[1]}`) : e.part;
+      const daysCount = until ? Math.round((Date.parse(until) - Date.parse(from)) / 864e5) : 0;
+      const length = until && tr(`原版持续 ${daysCount} 天`, `${daysCount} days original run`);
       return [
         icon("live_event_banners", isChannel ? CHANNEL_BANNER : e.banner),
         e.id === events.running && el("span.tag", {}, "正在开放"),
         el("button.card-main", { type: "button", onclick: () => this.details(e, isChannel) },
           el("b", {}, isChannel ? e.channel[0] : e.name),
-          el("small", {}, [which, length].filter(Boolean).join(" · ")), el("small", {}, until ? `${day(from)} – ${day(until)}` : `${day(from)} 开始，结束日期不详`),
+          el("small", {}, [which, length].filter(Boolean).join(" · ")), el("small", {}, until ? `${day(from)} – ${day(until)}` : tr(`${day(from)} 开始，结束日期不详`, `Started ${day(from)} (end date unknown)`)),
           progress[1] ? meter(isChannel ? "挑战进度" : "剧情进度", progress, `${percent(progress)}%`) : el("small.no-meter", {}, "当前版本里没有剧情关卡")),
       ].filter(Boolean);
     };
@@ -738,15 +756,20 @@ pages.events = {
     const pick = (round, restart = false) => () => call("choose-event", { event: e.id, round, restart });
     const rounds = e.can_choose_round ? Array.from({ length: e.challenges }, (_, i) => i + 1) : [];
     const openings = rounds.length
-      ? rounds.filter((round) => !isChosen || round !== events.round).map((round) => [`${isChosen ? "换到" : "打开"}${roundName(round)}`, "go", pick(round)])
+      ? rounds.filter((round) => !isChosen || round !== events.round).map((round) => [
+        isEn() ? `${isChosen ? "Switch to " : "Activate "}${roundName(round)}` : `${isChosen ? "换到" : "打开"}${roundName(round)}`, "go", pick(round),
+      ])
       : isNow ? [] : [["打开", "go", pick(1)]];
     const choices = locked() ? [] : [...openings, ...(e.is_known ? [["从头开始", "danger", async () => {
-      const yes = await ask("从头开始这个活动？", el("p", {}, `${eventTitle(e)}：关卡、挑战、签到、任务和商店的购买次数都会清零。已经拿到的东西不会收回，现在的存档会先自动备份。`), "从头开始", { danger: true });
+      const yes = await ask("从头开始这个活动？", el("p", {}, tr(
+        `${eventTitle(e)}：关卡、挑战、签到、任务和商店的购买次数都会清零。已经拿到的东西不会收回，现在的存档会先自动备份。`,
+        `${eventTitle(e)}: stage clears, challenges, attendance, missions, and shop limits will reset. Earned rewards stay; your save is backed up first.`
+      )), "从头开始", { danger: true });
       return yes ? pick(isChosen && events.round || 1, true)() : null;
     }]] : [])];
     const bars = [["剧情关卡进度", e.story_progress], ["困难关卡进度", e.hard_progress], ["防卫战进度", e.defence_progress], ["多巴胺挑战进度", e.challenge_progress]];
     const body = [
-      isNow && el("p", {}, el("span.tag", {}, `正在开放${events.round ? ` · 多巴胺${roundName(events.round)}` : ""}`)),
+      isNow && el("p", {}, el("span.tag", {}, tr("正在开放", "Active") + (events.round ? tr(` · 多巴胺${roundName(events.round)}`, ` · Dopamine ${roundName(events.round)}`) : ""))),
       !isChannel && e.story && el("p.story", {}, e.story),
       el("div.meters", {}, bars.filter(([, progress]) => progress[1] && (!isChannel || progress === e.challenge_progress)).map((bar) => meter(...bar))),
       locked() && el("p.notice", {}, "游戏正在运行，现在不能更换活动。请先退出游戏。"),
@@ -766,18 +789,13 @@ pages.mods = {
       return;
     }
     const importing = button("go", "导入 Mod", () => this.import("pick-mod"), {
-      title: "支持 .zip、.7z、.rar 压缩包（内容 Mod、HWMI 换装 Mod 或工具包）",
+      title: "支持 .zip、.7z、.rar 压缩包（内容 Mod 或 HWMI 换装 Mod）",
     });
-    const importingHwmi = el("button.plain", {
-      id: "hwmi-open-menu", type: "button",
-      title: "查看 HWMI 换装工具下载链接并导入压缩包（支持 .zip / .7z / .rar）",
-      onclick: () => this.openHwmiMenu(),
-    }, "导入 HWMI");
     const importingFolder = button("plain", "导入文件夹", () => this.import("pick-mod-folder"), {
       id: "mod-import-folder",
-      title: "直接导入已经解压好的 Mod 或 HWMI 文件夹",
+      title: "直接导入已经解压好的内容 Mod 或 HWMI 换装文件夹",
     });
-    $("line").replaceChildren(el("div.buttons", {}, importing, importingHwmi, importingFolder, button("plain", "打开 Mod 文件夹", () => call("open-mods", {})), button("plain", "重新读取", () => this.load())));
+    $("line").replaceChildren(el("div.buttons", {}, importing, importingFolder, button("plain", "打开 Mod 文件夹", () => call("open-mods", {}), { title: "打开内容 Mod 文件夹（Files\\Runtime\\mods）" }), button("plain", "重新读取", () => this.load())));
     page.append(el("div", { id: "mod-lock" }), el("div", { id: "mod-list" }));
     this.wait(Boolean(this.busy));
     await this.load();
@@ -815,15 +833,15 @@ pages.mods = {
     this.wait(true);
     try { return await this.change("import-mod", { path }); } finally { this.busy = false; this.wait(false); }
   },
-  /** Opens a guided modal with embedded GameBanana links and a direct button to import the HWMI archive. */
-  async openHwmiMenu() {
+  /** Opens a modal with the GameBanana HWMI costume Mod page link (HWMI runtime itself is built-in). */
+  async openHwmiModsLink() {
     if (this.busy || this.asking) return;
-    const installed = Boolean(this.hwmi?.installed);
-    const openLink = (target) => (e) => {
+    const url = "https://gamebanana.com/games/23295";
+    const openLink = (e) => {
       e.preventDefault();
-      call("open-hwmi-page", { target }).catch((err) => toast(err.message, true));
+      call("open-hwmi-page", { target: "mods" }).catch((err) => toast(err.message, true));
     };
-    const copyLink = (url) => async () => {
+    const copyLink = async () => {
       try {
         await navigator.clipboard.writeText(url);
         toast("链接已复制");
@@ -831,88 +849,26 @@ pages.mods = {
         toast("未能自动复制，请直接选中网址复制", true);
       }
     };
-    const linkRow = (label, url, target, desc) => el("div.hwmi-link-item", {},
-      el("div", {},
-        el("b", {}, label),
-        el("small", {}, desc),
-        el("a.hwmi-link", { href: url, onclick: openLink(target) }, url)),
-      el("div.buttons", {},
-        el("button.plain.small", { type: "button", onclick: openLink(target) }, "打开网页"),
-        el("button.plain.small", { type: "button", onclick: copyLink(url) }, "复制")));
     this.asking = true;
-    let choice = -1;
     try {
-      const body = [
-        el("p", {}, "HWMI 是角色外观换装工具。因为开源协议限制，需要你自己先下载一次压缩包，再导入启动器："),
-        el("div.hwmi-links", {},
-          linkRow("1. 下载 HWMI 工具包", "https://gamebanana.com/tools/20672", "tool", "在页面下载玩家版压缩包（如 _hwmi_xxxxx.zip / .7z / .rar），不用解压。"),
-          linkRow("2. 浏览 HWMI 换装 Mod（可选）", "https://gamebanana.com/games/23295", "mods", "支持 .zip / .7z / .rar 压缩包或已解压文件夹，点「导入 Mod」或「导入文件夹」即可。")),
-        el("p.lead", { style: "margin:.8rem 0 0" }, "导入后只保存在启动器自己的文件夹里，不改动 Steam 游戏目录，也不影响存档。"),
-        locked() && el("p.note", { style: "margin:.6rem 0 0" }, "游戏正在运行，请先退出游戏再导入或更新工具包。"),
-      ].filter(Boolean);
-      choice = await choose(
-        installed ? "导入 / 更新 HWMI 换装工具" : "导入 HWMI 换装工具",
-        body,
-        [[installed ? "选择压缩包并更新" : "选择压缩包并导入", "go", null, { disabled: locked() }]],
+      await choose(
+        "获取 HWMI 换装 Mod",
+        [
+          el("p", {}, "启动器已内置客制稳定版 HWMI 换装工具，无需额外下载原版工具包。直接下载角色换装 Mod 后点“导入 Mod”或“导入文件夹”即可："),
+          el("div.hwmi-links", {},
+            el("div.hwmi-link-item", {},
+              el("div", {},
+                el("b", {}, "GameBanana 角色换装 Mod 区"),
+                el("small", {}, "支持 .zip / .7z / .rar 压缩包或已解压文件夹，不改动 Steam 游戏目录，也不影响存档。"),
+                el("a.hwmi-link", { href: url, onclick: openLink }, url)),
+              el("div.buttons", {},
+                el("button.plain.small", { type: "button", onclick: openLink }, "打开网页"),
+                el("button.plain.small", { type: "button", onclick: copyLink }, "复制")))),
+        ],
+        [],
       );
     } finally {
       this.asking = false;
-    }
-    if (choice !== 0) return;
-    try {
-      const done = await this.importHwmiRuntime();
-      toast(done?.message);
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      refresh();
-    }
-  },
-  /** Imports or updates the HWMI (3DMigoto) runtime archive without touching existing HWMI mods. */
-  async importHwmiRuntime() {
-    if (this.busy || this.asking) return null;
-    if (locked()) throw new Error("游戏正在运行，请先退出游戏再导入 HWMI 工具");
-    const { path } = await call("pick-hwmi-runtime", {});
-    if (!path) return null;
-    this.busy = true;
-    this.wait(true);
-    try {
-      const done = await call("import-hwmi-runtime", { path });
-      await this.load();
-      return done;
-    } finally {
-      this.busy = false;
-      this.wait(false);
-    }
-  },
-  /** Removes the imported HWMI runtime while keeping all HWMI appearance mod folders intact. */
-  async removeHwmiRuntime() {
-    if (this.busy || this.asking) return;
-    if (locked()) return toast("游戏正在运行，请先退出游戏再移除 HWMI 工具", true);
-    this.asking = true;
-    let yes = false;
-    try {
-      yes = await ask("移除 HWMI 换装工具？", [
-        el("p", {}, "将移除启动器目录下的 hwmi 工具文件夹，不影响 Steam 游戏文件夹，也不影响存档。"),
-        el("p.lead", { style: "margin:.5rem 0 0" }, "你导入的 HWMI 换装 Mod 会继续保留在 hwmi_mods 文件夹里，以后重新导入工具包就能马上恢复使用。"),
-      ], "移除", { danger: true });
-    } finally {
-      this.asking = false;
-    }
-    if (!yes || this.busy) return;
-    if (locked()) return toast("游戏正在运行，请先退出游戏再移除 HWMI 工具", true);
-    this.busy = true;
-    this.wait(true);
-    try {
-      const done = await call("remove-hwmi-runtime", {});
-      toast(done?.message);
-      await this.load();
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      this.busy = false;
-      this.wait(false);
-      refresh();
     }
   },
   /** Confirms and permanently deletes a native mod folder from the library. */
@@ -1000,13 +956,14 @@ pages.mods = {
       return await call(path, body);
     } finally {
       // Names, pictures and what there is to give come from the mods too.
-      catalog = await call("catalog");
+      catalog = null;
+      await getCatalog();
       await this.load();
     }
   },
   draw() {
     const { mods, problem } = this.data, on = mods.filter((m) => m.is_on).map((m) => m.id);
-    const hwmi = this.hwmi ?? { installed: false, version: null, enabled: true, require_admin: false, mods: [], problem: null };
+    const hwmi = this.hwmi ?? { installed: false, builtin: false, version: null, enabled: true, require_admin: false, mods: [], problem: null };
     const hwmiOn = hwmi.mods.filter((m) => m.is_on).map((m) => m.id);
     const act = (work) => async () => {
       if (this.busy) return;
@@ -1028,7 +985,7 @@ pages.mods = {
     };
     const card = (m) => {
       const cover = m.has_cover ? el("img", { alt: "", src: `/api/launcher/mod-cover?id=${encodeURIComponent(m.id)}` }) : drawing("mods");
-      const by = [m.version && `版本 ${m.version}`, m.author && `作者 ${m.author}`].filter(Boolean).join(" · ");
+      const by = [m.version && tr(`版本 ${m.version}`, `v${m.version}`), m.author && tr(`作者 ${m.author}`, `by ${m.author}`)].filter(Boolean).join(" · ");
       const toggle = el("input", { id: "mod-" + m.id, type: "checkbox", role: "switch", checked: m.is_on, disabled: locked() || (!m.is_on && Boolean(m.problem)), "aria-label": `使用 ${m.name}`,
         onchange: act(() => this.enable(m.is_on ? on.filter((id) => id !== m.id) : [...on, m.id])) });
       const remove = el("button.danger.small", { id: "mod-delete-" + m.id, type: "button", title: `删除 ${m.name}`, "aria-label": `删除 ${m.name}`,
@@ -1064,24 +1021,24 @@ pages.mods = {
     });
     const hwmiStatusText = hwmi.installed
       ? (hwmi.enabled
-        ? "不改动游戏文件夹，也不影响存档。游戏里按 F6 可临时开关，F10 重新加载，F12 查看快捷键。"
+        ? "已内置客制稳定版，不改动游戏文件夹，也不影响存档。游戏里按 F6 可临时开关，F10 重新加载，F12 查看快捷键。"
         : "已暂停。打开右侧总开关后，下次开始游戏会自动加载已开启的换装 Mod。")
-      : (hwmi.mods.length > 0
-        ? `已经导入了 ${hwmi.mods.length} 个换装 Mod，点上面的“导入 HWMI”导入工具包（如 _hwmi_*.zip）后就会在游戏里生效。`
-        : "想用 GameBanana 上的角色换装 Mod，点上面的“导入 HWMI”查看下载链接并导入工具包。之后换装 Mod 都能直接点“导入 Mod”一键导入。");
+      : "内置 HWMI 组件不完整，请从完整发布包重新解压后再试。";
+    const hwmiTitle = hwmi.installed
+      ? (hwmi.builtin ? "HWMI 换装工具（已内置）" : "HWMI 换装工具已就绪")
+      : "HWMI 换装工具（未就绪）";
     const hwmiBox = el("div.box.hwmi-box", {},
       el("div.hwmi-head", {},
         el("div", {},
           el("div.mod-title", {},
-            el("b", {}, hwmi.installed ? "HWMI 换装工具已就绪" : "HWMI 换装工具（未导入）"),
+            el("b", {}, hwmiTitle),
             hwmi.version && el("span.tag.hwmi-tag", {}, `v${hwmi.version}`)),
           el("small", {}, hwmiStatusText),
           hwmi.problem && el("p.bad-text", { style: "margin-top:.35rem" }, `异常：${hwmi.problem}`)),
         el("div.buttons", {},
           hwmi.installed && el("label.switch", { title: "开启或暂停全部 HWMI 换装" }, hwmiMasterToggle),
-          hwmi.installed && el("button.plain.small", { id: "hwmi-import-runtime", type: "button", disabled: locked(), onclick: () => this.openHwmiMenu() }, "更新工具包"),
-          (hwmi.installed || hwmi.mods.length > 0) && button("plain.small", "打开换装文件夹", () => call("open-hwmi-mods", {})),
-          hwmi.installed && el("button.danger.small", { id: "hwmi-remove-runtime", type: "button", disabled: locked(), onclick: () => this.removeHwmiRuntime() }, "移除工具包"))));
+          el("button.plain.small", { id: "hwmi-mods-link", type: "button", onclick: () => this.openHwmiModsLink() }, "获取换装 Mod"),
+          (hwmi.installed || hwmi.mods.length > 0) && button("plain.small", "打开换装文件夹", () => call("open-hwmi-mods", {}), { title: "打开 HWMI 换装文件夹（Files\\Runtime\\hwmi_mods）" }))));
 
     $("mod-list").replaceChildren(...[
       el("h3.divider.mod-section", {}, "游戏内容 Mod（新角色、剧情、道具）"),
@@ -1132,7 +1089,7 @@ pages.saves = {
     const then = (work) => async () => { const done = await work(); await this.load(); return done; };
     const act = (path, body) => then(() => call(path, body));
     const card = (look, title, text, info, ...buttons) => el("div.save" + look, {},
-      el("div.name", {}, el("b", { title }, title)), el("small", {}, text), el("small", {}, info ? (info.registered ? info.nickname : "还没取名") : " ", info?.has_mods && ` · ${OF_MODS}`), meters(info), buttons.length > 0 && el("div.buttons", {}, buttons));
+      el("div.name", {}, el("b", { title }, title)), el("small", {}, text), el("small", {}, info ? (info.registered ? info.nickname : tr("还没取名", "Unnamed")) : " ", info?.has_mods && ` · ${trUi(OF_MODS)}`), meters(info), buttons.length > 0 && el("div.buttons", {}, buttons));
     const backup = (save) => {
       const text = `${when(save.time_ms)}${save.name ? " · " + kindOf(save.file) : ""}`;
       if (this.picking) {
@@ -1142,13 +1099,13 @@ pages.saves = {
         const node = el("div.save.picking" + (isPicked ? ".picked" : ""), { onclick: (e) => { if (e.target !== box) toggle(); } },
           el("div.name", {}, el("b", { title: titleOf(save) }, titleOf(save)), box),
           el("small", {}, text),
-          el("small", {}, save.info ? (save.info.registered ? save.info.nickname : "还没取名") : " ", save.info?.has_mods && ` · ${OF_MODS}`),
+          el("small", {}, save.info ? (save.info.registered ? save.info.nickname : tr("还没取名", "Unnamed")) : " ", save.info?.has_mods && ` · ${trUi(OF_MODS)}`),
           meters(save.info));
         return node;
       }
       return card("", titleOf(save), text, save.info,
         button("go.small", "换成这份", async () => {
-          const yes = await ask("换成这份存档？", el("div", {}, el("p", {}, `${titleOf(save)}（${when(save.time_ms)}）。现在的进度会先自动备份。`), await modsOf(save)), "换成这份");
+          const yes = await ask("换成这份存档？", el("div", {}, el("p", {}, tr(`${titleOf(save)}（${when(save.time_ms)}）。现在的进度会先自动备份。`, `${titleOf(save)} (${when(save.time_ms)}). Your current save will be backed up automatically first.`)), await modsOf(save)), "换成这份");
           return yes ? then(() => call("restore", { file: save.file }))() : null;
         }, { disabled: locked() || !save.info }),
         moreButton(() => [
@@ -1162,7 +1119,7 @@ pages.saves = {
     const bin = (save) => card("", titleOf(save), when(save.time_ms), save.info,
       button("plain.small", "找回", act("take-back", { file: save.file })),
       button("danger.small", "彻底删除", async () => {
-        const yes = await ask("彻底删除这份存档？", el("p", {}, `${titleOf(save)}（${when(save.time_ms)}）。删除后无法找回。`), "彻底删除", { danger: true });
+        const yes = await ask("彻底删除这份存档？", el("p", {}, tr(`${titleOf(save)}（${when(save.time_ms)}）。删除后无法找回。`, `${titleOf(save)} (${when(save.time_ms)}). This cannot be undone.`)), "彻底删除", { danger: true });
         return yes ? then(() => call("delete", { file: save.file }))() : null;
       }));
     const now = () => card(".now", "当前存档", "正在使用", status?.save,
@@ -1286,9 +1243,9 @@ pages.quick = {
   open(page) {
     const run = (edit) => async () => {
       const change = { file: null, edit: { quick: [edit.key] } }, lines = await call("preview", change);
-      if (!lines.length) return { message: `不需要“${edit.title}”：存档已经是这样了` };
+      if (!lines.length) return { message: tr(`不需要“${edit.title}”：存档已经是这样了`, `No changes needed for "${trUi(edit.title)}": save is already in this state.`) };
       const body = [
-        el("p", {}, edit.text), el("p.notice", {}, edit.warning, " 想反悔时，到“存档”页面换回“修改之前”那份备份。"),
+        el("p", {}, edit.text), el("p.notice", {}, edit.warning, tr(" 想反悔时，到“存档”页面换回“修改之前”那份备份。", " To undo later, restore the \"Before Edit\" backup on the Saves page.")),
         el("small.lead", {}, "将要修改"), el("ul.changes", {}, lines.map((line) => el("li", {}, line)))];
       return (await ask(edit.title, body, "备份并修改", { danger: edit.danger })) ? call("edit", change) : null;
     };
@@ -1381,7 +1338,7 @@ function amountInput(value, max, change, props = {}) {
   const input = el("input", { type: "number", min: 0, max, step: 1, value, ...props });
   input.oninput = () => {
     const n = input.value === "" ? null : Number(input.value);
-    input.setCustomValidity(n === null || (Number.isInteger(n) && n >= Number(input.min) && n <= max) ? "" : `请输入 ${input.min} 到 ${number.format(max)} 之间的整数`);
+    input.setCustomValidity(n === null || (Number.isInteger(n) && n >= Number(input.min) && n <= max) ? "" : tr(`请输入 ${input.min} 到 ${number.format(max)} 之间的整数`, `Enter a whole number between ${input.min} and ${number.format(max)}`));
     change(input.validity.valid ? n : NaN);
   };
   return input;
@@ -1410,7 +1367,7 @@ function counter(label, value, min, max, steps, change, { ends = false, sign = "
   }
   const show = () => {
     const n = read();
-    input.setCustomValidity(Number.isNaN(n) ? `请输入 ${number.format(min)} 到 ${number.format(max)} 之间的整数` : "");
+    input.setCustomValidity(Number.isNaN(n) ? tr(`请输入 ${number.format(min)} 到 ${number.format(max)} 之间的整数`, `Enter a whole number between ${number.format(min)} and ${number.format(max)}`) : "");
     for (const b of [...less, ...more]) b.disabled = n === (b.by < 0 ? min : max);
     return n;
   };
@@ -1428,7 +1385,7 @@ function counter(label, value, min, max, steps, change, { ends = false, sign = "
 const MONEY = { gold: ["光辉币", [[1e6, "1M"], [1e7, "10M"]]], cash_free: ["星辉结晶", [[1e3, "1k"], [1e4, "10k"]]] };
 const moneyInput = (key, value, max, change) => counter(MONEY[key][0], value, 0, max, MONEY[key][1], change);
 
-const wrongNumber = (min, max) => toast(`没有保存：请填 ${number.format(min)} 到 ${number.format(max)} 之间的整数`, true);
+const wrongNumber = (min, max) => toast(tr(`没有保存：请填 ${number.format(min)} 到 ${number.format(max)} 之间的整数`, `Not saved: enter a whole number between ${number.format(min)} and ${number.format(max)}`), true);
 
 /**
  * Buttons around a number, as `-10 -1 [5] +1 +10`. With `show` the number is text; `ends` adds Min and Max. A typed number counts
@@ -1693,7 +1650,7 @@ const itemPage = (isMods) => editor({
     const step = (depth) => (i) => i[4][depth] && [i[4][depth], i[4][depth]];
     const all = [...catalog.items, ...catalog.unused_items].filter((i) => isHere("things", i[0]));
     return [shelves(this.place ??= {}, {
-      rows: () => all.filter((i) => this.data.items[i[0]] || this.edits.has(i[0])), card, unit: "种", empty: isMods ? "还没有 Mod 的道具，可以在“发送物品”里领取" : "背包是空的，可以用邮件发送物品",
+      rows: () => all.filter((i) => this.data.items[i[0]] || this.edits.has(i[0])), card, unit: tr("种", "types"), empty: isMods ? "还没有 Mod 的道具，可以在“发送物品”里领取" : "背包是空的，可以用邮件发送物品",
       steps: [step(0), step(1), step(2)],
       face: (i) => ({ folder: "item_icons", file: i[2], grade: i[3] }), words: (i) => [i[0], i[1], i[5], i[6]],
     }).node];
@@ -1720,7 +1677,7 @@ function choice(id, label, choices, value, change, props = {}) {
   return node;
 }
 
-const levels = (from, to, name = (lv) => `${lv} 级`) => upTo(from, to).map((lv) => [lv, name(lv)]);
+const levels = (from, to, name = (lv) => tr(`${lv} 级`, `Lv. ${lv}`)) => upTo(from, to).map((lv) => [lv, name(lv)]);
 
 const numbered = (byId) => Object.entries(byId).map(([id, lv]) => [Number(id), lv]);
 
@@ -1766,8 +1723,8 @@ const heroPage = (isMods) => editor({
       if (!h) return newcomer(row);
       const weapon = this.weaponOf(h);
       return el("button.hero." + tierOf(h.rarity), { type: "button", "data-idx": h.idx, onclick: () => this.show(h) },
-        portrait("skin_portraits", h.art), el("span", {}, h.name), el("small", {}, `${h.lv} 级` + (h.max_friendship ? ` · 好感 ${h.friendship}` : "") + (h.demigod ? " · 半神" : "")),
-        weapon && el("small", {}, weapon.skill_lv ? `专武 +${weapon.skill_lv}` : "没有专武"), icon("rarity_icons", tierIcon(h.id, h.rarity, h.demigod)));
+        portrait("skin_portraits", h.art), el("span", {}, h.name), el("small", {}, tr(`${h.lv} 级`, `Lv. ${h.lv}`) + (h.max_friendship ? tr(` · 好感 ${h.friendship}`, ` · Aff. ${h.friendship}`) : "") + (h.demigod ? tr(" · 半神", " · Demigod") : "")),
+        weapon && el("small", {}, weapon.skill_lv ? tr(`专武 +${weapon.skill_lv}`, `Sig. +${weapon.skill_lv}`) : tr("没有专武", "No Sig. Weapon")), icon("rarity_icons", tierIcon(h.id, h.rarity, h.demigod)));
     };
     const rows = (keep) => () => this.data.heroes.filter(keep).map((h) => [h.id, h.name, "", h]);
     const missing = () => this.data.missing.filter((r) => isHere("heroes", r[0]));
@@ -1890,10 +1847,10 @@ const heroPage = (isMods) => editor({
       const name = step.choices.find((c) => c.id === picked(i))?.name;
       return el("div.class", {},
         el("label.switch", {}, el("input", { id: "class" + i, type: "checkbox", role: "switch", checked: isOn, disabled: Boolean(lack), onchange: (e) => turn(e.target.checked) }),
-          el("span", {}, `第 ${first + i + 1} 阶`, step.choices.length < 2 && `：${name}`)),
+          el("span", {}, tr(`第 ${first + i + 1} 阶`, `Tier ${first + i + 1}`), step.choices.length < 2 && tr(`：${name}`, `: ${name}`))),
         step.choices.length > 1 && choice("choice" + i, "职业", step.choices.map((c) => [c.id, c.name]), picked(i), pick),
-        lack ? el("small", {}, `需要「${lack.name}」` + (lack.from ? `，请在上一阶选「${lack.from}」` : ""))
-          : raised.length > 0 && el("small", {}, "会把" + raised.map(([, skill, need]) => `「${skill}」升到 ${need} 级`).join("、")));
+        lack ? el("small", {}, tr(`需要「${lack.name}」` + (lack.from ? `，请在上一阶选「${lack.from}」` : ""), `Requires "${lack.name}"` + (lack.from ? ` (choose "${lack.from}" in previous tier)` : "")))
+          : raised.length > 0 && el("small", {}, tr("会把" + raised.map(([, skill, need]) => `「${skill}」升到 ${need} 级`).join("、"), "Raises " + raised.map(([, skill, need]) => `"${skill}" to Lv. ${need}`).join(", "))));
     });
   },
   /**
@@ -1922,10 +1879,13 @@ const heroPage = (isMods) => editor({
       return el("div.raise", {}, el("label.switch", {},
         el("input", { id: "raise" + id, type: "checkbox", role: "switch", checked: isOn, onchange: (e) => set(road, e.target.checked ? at : at - 1) }),
         el("span", {}, "神王之路强化")),
-      el("small", { title: others.map((s) => catalog.skills[s.id][0]).join("、") }, `${road.name} ${at} 级` + (others.length ? isOn ? `，关掉时会一起退回 ${others.length} 个技能` : `，会一起强化 ${others.length} 个技能` : "")));
+      el("small", { title: others.map((s) => catalog.skills[s.id][0]).join(isEn() ? ", " : "、") }, tr(
+        `${road.name} ${at} 级` + (others.length ? isOn ? `，关掉时会一起退回 ${others.length} 个技能` : `，会一起强化 ${others.length} 个技能` : ""),
+        `${road.name} Lv. ${at}` + (others.length ? isOn ? ` (disabling reverts ${others.length} other skill(s))` : ` (also boosts ${others.length} other skill(s))` : "")
+      )));
     };
     const showAll = (road) => choose(road.name, [el("div.levels", {}, road.steps.map(([name, text, id], i) => el(i < road.lv ? "div.on" : "div", {},
-      el("b", {}, `${i + 1} 级`), el("div", {}, el("span", {}, name), rich(text, 1), id > 0 && el("small", {}, `强化技能「${catalog.skills[id][0]}」`)))))], []);
+      el("b", {}, `${i + 1} 级`), el("div", {}, el("span", {}, name), rich(text, 1), id > 0 && el("small", {}, tr(`强化技能「${catalog.skills[id][0]}」`, `Boosts skill "${catalog.skills[id][0]}"`))))))], []);
     const line = (road) => {
       const now = road.steps[road.lv - 1];
       return el("div.road", {}, el("div.bar", {}, el("b.grow", {}, road.name),
@@ -1933,11 +1893,11 @@ const heroPage = (isMods) => editor({
         stepper("road" + road.kind, road.name + "的等级", road.lv, Math.min(1, road.lv), road.max, (n) => set(road, n), { ends: true })),
       road.raised.length > 0 && el("div.raised", {}, road.raised.map((s) => {
         const image = icon("skill_icons", catalog.skills[s.id][1]);
-        image.title = `${s.at} 级强化「${catalog.skills[s.id][0]}」`;
+        image.title = tr(`${s.at} 级强化「${catalog.skills[s.id][0]}」`, `Lv. ${s.at} boosts "${catalog.skills[s.id][0]}"`);
         image.classList.toggle("off", road.lv < s.at);
         return image;
       })),
-      el("small", {}, now ? `现在 ${road.lv} 级：${now[0]}` : "还没有开放，改任意一条就会全部开放"));
+      el("small", {}, now ? tr(`现在 ${road.lv} 级：${now[0]}`, `Current Lv. ${road.lv}: ${now[0]}`) : "还没有开放，改任意一条就会全部开放"));
     };
     return { all, raises, toggle, line };
   },
@@ -2034,9 +1994,9 @@ const heroPage = (isMods) => editor({
     const isGuest = isMods && !isOfMod("heroes", h.id);
     const removeHero = async () => {
       if (h.locked) return;
-      const kind = h.mercenary ? "佣兵" : "角色";
-      const yes = await ask(`移除${kind}「${h.name}」？`, [
-        el("p", {}, `将从当前存档中移除「${h.name}」，其等级、技能、特性、好感度和已解锁服装记录会被一并清除。`),
+      const kind = h.mercenary ? tr("佣兵", "Mercenary") : tr("角色", "Vanguard");
+      const yes = await ask(tr(`移除${kind}「${h.name}」？`, `Remove ${kind} "${h.name}"?`), [
+        el("p", {}, tr(`将从当前存档中移除「${h.name}」，其等级、技能、特性、好感度和已解锁服装记录会被一并清除。`, `Removes "${h.name}" from your current save, clearing their level, skills, traits, affection, and unlocked costume records.`)),
         el("p.lead", { style: "margin:0" }, "穿戴中的武器、圣痕和饰品会自动退回背包；若在大厅展示将切回人神。移除前会单独备份，可在“存档”页恢复。"),
       ], "确认移除", { danger: true });
       if (!yes) return;
@@ -2049,8 +2009,8 @@ const heroPage = (isMods) => editor({
         title: h.locked ? "请先在游戏中解除角色锁定" : "",
       }, h.locked ? "已锁定" : "移除角色"),
         line("等级", stepper("lv", "等级", lv, 1, Math.max(cap, h.lv), (n) => this.put(h, "lv", n), { steps: [1, 10] }),
-          h !== leader && note(`不能超过${leaderName()}，${leaderName()}现在 ${this.value(leader, "lv")} 级`)),
-        line("突破", stepper("rarity", "突破", rarity, Math.min(h.rarity, demigod ? low : h.min_rarity), h.max_rarity, (r) => this.put(h, "rarity", r), { show: h === leader ? (n) => `${n} 阶` : grade }),
+          h !== leader && note(tr(`不能超过${leaderName()}，${leaderName()}现在 ${this.value(leader, "lv")} 级`, `Cannot exceed ${leaderName()} (currently Lv. ${this.value(leader, "lv")})`))),
+        line("突破", stepper("rarity", "突破", rarity, Math.min(h.rarity, demigod ? low : h.min_rarity), h.max_rarity, (r) => this.put(h, "rarity", r), { show: h === leader ? (n) => tr(`${n} 阶`, `Tier ${n}`) : grade }),
           el(h === leader ? "span.badge" : "span", {}, icon("rarity_icons", tierIcon(h.id, rarity, demigod))), demigod && note(`半神不能低于 ${grade(low)}`)),
         h !== leader && line("好感度", h.max_friendship ? stepper("friendship", "好感度", this.value(h, "friendship"), 0, Math.max(h.max_friendship, h.friendship), (n) => this.put(h, "friendship", n)) : note("这名角色没有好感度")),
         // The protagonist has none with a real name; its power comes with the story.
@@ -2104,7 +2064,7 @@ async function pickTrait(used) {
     const rows = all.filter((t) => !text || t[1].includes(text) || t[2].includes(text));
     list.replaceChildren(...rows.slice(0, PAGE).map(([id, name, effect, rarity, file]) => el("button.row", {
       type: "button", disabled: used.includes(id), onclick: () => { chosen = id; $("dialog").close("0"); },
-    }, icon("trait_icons", file), el("div", {}, `${name}（稀有度 ${rarity}）`, el("small", {}, used.includes(id) ? "已经装在别的栏里" : effect)))),
+    }, icon("trait_icons", file), el("div", {}, tr(`${name}（稀有度 ${rarity}）`, `${name} (Rarity ${rarity})`), el("small", {}, used.includes(id) ? "已经装在别的栏里" : effect)))),
     rows.length > PAGE ? el("p.lead", {}, `还有 ${rows.length - PAGE} 个，输入文字可以缩小范围`) : rows.length ? "" : el("p.lead", {}, "没有找到"));
   };
   search.oninput = () => { text = search.value.trim(); draw(); };
@@ -2148,7 +2108,7 @@ function gearPage(stigma, title, scene, isMods = false) {
       const owned = (g) => {
         const { lv, skill_lv } = { ...g, ...this.edits.get(g.idx) };
         const row = rowOf(g), card = el("button.item." + tierOf(row[3]), { type: "button", onclick: () => this.inspect(g.idx, { rowOf, locked, kept, remove }) },
-          icon(...pictureOf(row)), el("span.title", {}, nameNodes(g.name)), hint(row), el("small", {}, `${lv} 级` + (skill_lv > 0 ? ` · +${skill_lv}` : "") + (g.hero ? " · 装备中" : "")), locked(g) && el("span.locked", { title: "已锁定" }, "🔒"));
+          icon(...pictureOf(row)), el("span.title", {}, nameNodes(g.name)), hint(row), el("small", {}, tr(`${lv} 级`, `Lv. ${lv}`) + (skill_lv > 0 ? ` · +${skill_lv}` : "") + (g.hero ? tr(" · 装备中", " · Equipped") : "")), locked(g) && el("span.locked", { title: "已锁定" }, "🔒"));
         card.dataset.idx = g.idx;
         return card;
       };
@@ -2159,7 +2119,7 @@ function gearPage(stigma, title, scene, isMods = false) {
       const clean = (id, text, wanted) => el("button.plain.small", {
         id, type: "button", onclick: () => {
           const found = this.shown.filter((g) => wanted(g) && !kept(g));
-          if (found.length) remove(found, `${text}：删除 ${found.length} 件？`); else toast("没有可以清理的。装备着的和锁定的都会保留");
+          if (found.length) remove(found, tr(`${text}：删除 ${found.length} 件？`, `${trUi(text)}: delete ${found.length} item(s)?`)); else toast("没有可以清理的。装备着的和锁定的都会保留");
         },
       }, text);
       const cleaners = [
@@ -2167,7 +2127,7 @@ function gearPage(stigma, title, scene, isMods = false) {
         clean("clean-all", "清理未装备", () => true)];
       this.shelf = shelves(this.place ??= {}, {
         tools: () => zone(cleaners),
-        rows: () => this.shown, card: owned, unit: "件", grid: "items", empty: isMods ? `还没有 Mod 的${title}，可以在“发送物品”里领取` : `还没有${title}，可以用邮件发送`,
+        rows: () => this.shown, card: owned, unit: tr("件", "pcs"), grid: "items", empty: isMods ? tr(`还没有 Mod 的${title}，可以在“发送物品”里领取`, `No Mod ${trUi(title).toLowerCase()} yet. Claim them under "Send Items".`) : tr(`还没有${title}，可以用邮件发送`, `No ${trUi(title).toLowerCase()} yet. Send some via Mail.`),
         // Almost every set has one rarity only, so it parts the sets and not what is inside.
         steps: [(g) => (stigma ? [setOf(g.id), setOf(g.id)] : isLook(g.id) ? ["look", "外观"] : kindOf(rowOf(g)[5]))], grades: { names: catalog.grades, isOutside: stigma },
         face: (g) => ({ folder, file: g.icon, grade: g.grade }),
@@ -2226,7 +2186,7 @@ function optionText(id, [stat, value]) {
 function optionSummary(id, options) {
   const counts = new Map();
   for (const text of options.map((o) => optionText(id, o))) counts.set(text, (counts.get(text) ?? 0) + 1);
-  return [...counts].map(([text, n]) => (n > 1 ? `${text} ×${n}` : text)).join("，");
+  return [...counts].map(([text, n]) => (n > 1 ? `${text} ×${n}` : text)).join(isEn() ? ", " : "，");
 }
 
 /** The options of a stigma `g` { id, name }, which can be any of its stats, also the same one again. Nothing for one without places. */
@@ -2278,27 +2238,28 @@ const mailPage = (isMods) => ({
     // By kind, the rarest first.
     const gear = catalog.gear.filter(here).sort((a, b) => a[5] - b[5] || b[3] - a[3] || a[0] - b[0]);
     const looks = gear.filter((g) => isLook(g[0])), weapons = gear.filter((g) => !g[4] && !isLook(g[0]));
+    const tabAppear = tr("外观", "Appearance"), tabWeapon = tr("武器", "Weapons"), tabStigma = tr("圣痕", "Stigmata"), tabUnused = tr("未实装", "Unreleased");
     if (looks.length) {
-      const others = sources.外观 ?? (() => []);
-      sources.外观 = () => [...others(), ...looks];
+      const others = sources[tabAppear] ?? (() => []);
+      sources[tabAppear] = () => [...others(), ...looks];
     }
-    if (weapons.length) sources.武器 = () => weapons;
+    if (weapons.length) sources[tabWeapon] = () => weapons;
     // Almost every set has one rarity only, so the rarity comes first here.
-    if (gear.some((g) => g[4])) sources.圣痕 = () => gear.filter((g) => g[4]).sort((a, b) => b[3] - a[3] || !a[6] - !b[6]);
-    if (!isMods) sources.未实装 = () => [...catalog.unused_items, ...catalog.unused_gear];
+    if (gear.some((g) => g[4])) sources[tabStigma] = () => gear.filter((g) => g[4]).sort((a, b) => b[3] - a[3] || !a[6] - !b[6]);
+    if (!isMods) sources[tabUnused] = () => [...catalog.unused_items, ...catalog.unused_gear];
     if (!Object.keys(sources).length) return $("mail-body").replaceChildren(el("p.lead", {}, "打开的 Mod 里没有物品"));
     const steps = (tab) => {
-      if (tab === "未实装") return [(r) => (isGear(r) ? "武器与圣痕" : r[4][1])];
+      if (tab === tabUnused) return [(r) => (isGear(r) ? tr("武器与圣痕", "Weapons & Stigmata") : r[4][1])];
       const grade = (g) => catalog.grades[g[3] - 1];
-      if (tab === "武器") return [(g) => catalog.kinds[g[5]], grade];
-      return tab === "圣痕" ? [grade, (g) => g[6] || "没有套装"] : [(i) => (isGear(i) ? "武器" : i[4][1]), (i) => i[4][2]];
+      if (tab === tabWeapon) return [(g) => catalog.kinds[g[5]], grade];
+      return tab === tabStigma ? [grade, (g) => g[6] || tr("没有套装", "No Set")] : [(i) => (isGear(i) ? tabWeapon : i[4][1]), (i) => i[4][2]];
     };
     // What is not in the game is only found in its own tab, so that nobody sends it by mistake.
-    const isWide = (tab) => tab !== "未实装";
-    const list = browser(sources, card, { steps, isWide, note: (tab) => tab === "未实装" && unusedNote() });
+    const isWide = (tab) => tab !== tabUnused;
+    const list = browser(sources, card, { steps, isWide, note: (tab) => tab === tabUnused && unusedNote() });
     $("line").append(el("div.bar", {}, list.search));
     const field = (name, node) => el("label.field", {}, el("small", {}, name), node);
-    const title = el("input", { value: "启动器的礼物", maxLength: 30 }), body = el("textarea", { value: "由启动器发送。", maxLength: 300, rows: 2 });
+    const title = el("input", { value: tr("启动器的礼物", "Launcher Gift"), maxLength: 30 }), body = el("textarea", { value: tr("由启动器发送。", "Sent from HorizonWalkerPS Launcher."), maxLength: 300, rows: 2 });
     const wealth = { gold: 0, cash_free: 0 };
     const purses = isMods ? [] : Object.keys(wealth).map((key) => [MONEY[key][0], moneyInput(key, 0, catalog.max_amount, (v) => { wealth[key] = v; })]);
     const send = async () => {
@@ -2325,15 +2286,15 @@ const mailPage = (isMods) => ({
     const extra = (redraw) => [
       wish.options.length > 0 && part("副属性", optionPicker({ id, name }, wish)),
       ...amounts(row, wish, max, line ? "邮件里的数量" : "加入数量", redraw),
-      max <= 1 && el("p.lead", {}, `${catalog.links.costumes[id] ? "服装" : "这件物品"}每封邮件只能放 1 件。`),
-      isFull && el("p.notice", {}, `一封邮件最多附带 ${catalog.max_mail_lines} 种物品，已经放满了。请先发送，或从右侧拿掉一些。`),
+      max <= 1 && el("p.lead", {}, tr(`${catalog.links.costumes[id] ? "服装" : "这件物品"}每封邮件只能放 1 件。`, `${catalog.links.costumes[id] ? "Costumes" : "This item"} are limited to 1 per mail.`)),
+      isFull && el("p.notice", {}, tr(`一封邮件最多附带 ${catalog.max_mail_lines} 种物品，已经放满了。请先发送，或从右侧拿掉一些。`, `Mail attachment limit (${catalog.max_mail_lines} items) reached. Send now or remove items from the right panel.`)),
     ].filter(Boolean);
     const chosen = await showThing(row, [[line ? (mostSkill(row) > 1 || wish.options.length ? "更新" : "更新数量") : "加入邮件", "go", , { disabled: isFull }]], extra);
     if (chosen < 0) return;
     this.cart.set(key, { kind, id, name, max, ...wish });
     this.drawCart();
     const gear = [...this.cart.values()].reduce((n, l) => n + (l.kind === "gear" ? l.count || 0 : 0), 0);
-    if (gear > catalog.max_gear) toast(`一封邮件最多附带 ${catalog.max_gear} 件武器和圣痕，现在有 ${gear} 件`, true);
+    if (gear > catalog.max_gear) toast(tr(`一封邮件最多附带 ${catalog.max_gear} 件武器和圣痕，现在有 ${gear} 件`, `A single mail can hold up to ${catalog.max_gear} weapons/stigmata (currently ${gear}).`), true);
   },
   drawCart() {
     if (!$("cart")) return;
@@ -2418,9 +2379,8 @@ pages.launcher = {
       toggle("check_updates_on_startup", "启动时自动检查更新", "打开启动器时检查 GitHub 是否有新版本。只读取公开版本信息，不发送任何个人数据。"),
       el("div.row", { id: "update-row" }),
       el("h3.divider", {}, "高级"),
-      ...(status.safe_mode ? [el("p.lead", {}, "安全模式暂停 BepInEx 和 HWMI，下次正常启动游戏时恢复原设置。")]
+      ...(status.safe_mode ? [el("p.lead", {}, "安全模式暂停 HWMI，下次正常启动游戏时恢复原设置。")]
         : [
-          toggle("bepinex_enabled", "启用 BepInEx", "只有另外装了第三方插件才需要，一般不用开。"),
           toggle("hwmi_require_admin", "HWMI 以管理员权限运行", "一般不用开。只有当你平时用管理员身份运行 Steam 或游戏时才需要打开。"),
         ]));
     this.drawUpdate();
@@ -2488,10 +2448,10 @@ pages.help = {
     const show = (message, failed = false) => {
       result.hidden = !message;
       result.classList.toggle("bad", failed);
-      result.textContent = message;
+      result.textContent = trUi(message);
     };
     const readChecks = async () => {
-      summary.textContent = "正在检查…";
+      summary.textContent = trUi("正在检查…");
       checks.replaceChildren();
       try {
         const all = await call("checks");
@@ -2499,21 +2459,21 @@ pages.help = {
         summary.replaceChildren();
         for (const [level, color, label] of groups) {
           const rows = all.filter((c) => c.level === level);
-          summary.append(el("span." + (rows.length ? color : "muted"), {}, label + " " + rows.length));
+          summary.append(el("span." + (rows.length ? color : "muted"), {}, trUi(label) + " " + rows.length));
           for (const c of rows) checks.append(el("div.check-item", {},
             el("span." + color, {}, label), el("div", {}, c.title, el("small", {}, c.text))));
         }
       } catch (e) {
-        summary.textContent = "检查未完成";
-        checks.append(el("p.bad-text", {}, e.message + "。请重新检查。"));
+        summary.textContent = trUi("检查未完成");
+        checks.append(el("p.bad-text", {}, e.message + tr("。请重新检查。", ". Please recheck.")));
       }
     };
     const readLog = async () => {
       try {
-        log.textContent = (await call("log")).join("\n") || "还没有记录";
+        log.textContent = (await call("log")).join("\n") || trUi("还没有记录");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
-        log.textContent = "读取记录失败，请刷新记录。\n" + e.message;
+        log.textContent = tr("读取记录失败，请刷新记录。\n", "Failed to read logs. Try refreshing.\n") + e.message;
       }
     };
     const restore = async (lists, save) => {
@@ -2531,23 +2491,23 @@ pages.help = {
     };
     const readBackups = async () => {
       if (status?.safe_mode) {
-        backup.textContent = "安全模式仅使用临时副本。请返回正常模式再恢复备份。";
+        backup.textContent = trUi("安全模式仅使用临时副本。请返回正常模式再恢复备份。");
         return;
       }
       try {
         const lists = await call("saves");
         if (!lists.backups.length) {
-          backup.textContent = "还没有备份。可先到“存档”页备份当前进度。";
+          backup.textContent = trUi("还没有备份。可先到“存档”页备份当前进度。");
           return;
         }
         const pick = el("select", { "aria-label": "选择备份" }, lists.backups.map((save) =>
-          el("option", { disabled: !save.info }, (save.info ? "" : "无法读取 · ") + titleOf(save) + " · " + when(save.time_ms))));
+          el("option", { disabled: !save.info }, (save.info ? "" : tr("无法读取 · ", "Unreadable · ")) + titleOf(save) + " · " + when(save.time_ms))));
         const usable = lists.backups.some((save) => save.info);
         backup.replaceChildren(pick, usable
           ? button("plain.small", "恢复备份", () => run(() => restore(lists, lists.backups[pick.selectedIndex])))
           : el("small.bad-text", {}, "备份均无法读取。请保留原文件并检查权限。"));
       } catch (e) {
-        backup.replaceChildren(el("p.bad-text", {}, "备份列表读取失败。请重新检查。" + e.message));
+        backup.replaceChildren(el("p.bad-text", {}, tr("备份列表读取失败。请重新检查。", "Failed to load backups. Please recheck. ") + e.message));
       }
     };
     const inspect = () => Promise.all([readChecks(), readBackups(), readLog()]);
@@ -2586,10 +2546,10 @@ pages.help = {
     const patch = button("plain.small", "预览修复", () => run(async () => {
       try {
         const done = await repair();
-        if (done) patch.textContent = "预览修复";
+        if (done) patch.textContent = trUi("预览修复");
         return done;
       } catch (e) {
-        patch.textContent = "重试修复";
+        patch.textContent = trUi("重试修复");
         throw e;
       }
     }));
@@ -2630,11 +2590,63 @@ const usefulPages = (group) => group.pages.filter(group.isUseful ?? (() => true)
 /** A group opens where the player left it. */
 const openGroup = (group) => go(usefulPages(group).includes(group.last) ? group.last : group.pages[0]);
 
+function applyStaticChrome() {
+  document.documentElement.lang = isEn() ? "en" : "zh-CN";
+  document.title = trUi("地平线行者 启动器");
+  $("menu")?.setAttribute("aria-label", trUi("页面"));
+  $("tabs")?.setAttribute("aria-label", trUi("分页"));
+  const gear = $("gear");
+  if (gear) {
+    gear.title = trUi("设置");
+    gear.setAttribute("aria-label", trUi("设置"));
+  }
+  document.querySelector('[data-do="minimize"]')?.setAttribute("aria-label", trUi("最小化"));
+  document.querySelector('[data-do="close"]')?.setAttribute("aria-label", trUi("关闭"));
+  const offline = $("offline");
+  if (offline) offline.textContent = trUi("本地服务没有响应。请关闭启动器再重新打开，存档不受影响。");
+  const safePill = $("safe-mode");
+  if (safePill) {
+    safePill.textContent = trUi("安全模式 · 临时存档，进度不回写");
+    safePill.title = trUi(safeNote);
+  }
+  document.querySelectorAll("#lang-switch button[data-lang]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.lang === currentLang));
+  });
+}
+
+async function switchLanguage(next) {
+  if (next !== "zh" && next !== "en") return;
+  if (next === currentLang) return;
+  currentLang = next;
+  try { localStorage.setItem("hwps_lang", next); } catch { /* ignore storage errors */ }
+  catalog = null;
+  catalogLang = null;
+  applyStaticChrome();
+  try {
+    await call("language", { lang: next });
+  } catch (e) {
+    toast(e.message, true);
+  }
+  drawMenu();
+  await refresh();
+  renderUpdatePill();
+  if (updateInfo) checkUpdates(false, true);
+  $("notices").replaceChildren(...(status?.notices ?? []).map((text) => el("p.notice", {}, text)));
+  await go(current);
+}
+
+function setupLanguageSwitch() {
+  document.querySelectorAll("#lang-switch button[data-lang]").forEach((btn) => {
+    btn.onclick = () => switchLanguage(btn.dataset.lang);
+  });
+  applyStaticChrome();
+}
+
 function drawMenu() {
   for (const group of MENU)
     group.button = el("button", { type: "button", onclick: () => openGroup(group) }, drawing(group.icon), group.name);
   SETTINGS.button = $("gear");
-  SETTINGS.button.append(drawing("gear"));
+  SETTINGS.button.replaceChildren(drawing("gear"));
   SETTINGS.button.onclick = () => openGroup(SETTINGS);
   const logo = el("img", { alt: "", src: "/ui/icon.ico", onerror: () => { logo.hidden = true; } });
   $("menu").replaceChildren(logo, ...MENU.map((g) => g.button), el("hr"),
@@ -2677,7 +2689,7 @@ async function go(key) {
 /** The home page has a place of its own for it. */
 function showProgress(isBusy = Boolean(status.progress)) {
   $("preparing").hidden = !isBusy || current === "home";
-  $("preparing").textContent = isBusy ? `${preparing()}，请稍等…` : "";
+  $("preparing").textContent = isBusy ? tr(`${preparing()}，请稍等…`, `${preparing()}, please wait...`) : "";
 }
 
 async function refresh() {
@@ -2762,12 +2774,34 @@ function windowFrame() {
     if (chosen) tell(chosen.dataset.do);
   });
   // The window covers the taskbar. It comes when the mouse touches the bottom, and goes when the mouse is back on the page.
-  let showsTaskbar = false;
+  // Lock --app-h across the 2px taskbar reveal so nothing on the page jumps or reflows.
+  let showsTaskbar = false, lockedHeight = 0, unlockTimer = 0;
+  const unlockHeight = () => {
+    clearTimeout(unlockTimer);
+    unlockTimer = 0;
+    lockedHeight = 0;
+    document.documentElement.style.removeProperty("--app-h");
+  };
+  addEventListener("resize", () => {
+    if (!lockedHeight) return;
+    if (Math.abs(innerHeight - lockedHeight) > 12 || (!showsTaskbar && innerHeight >= lockedHeight)) unlockHeight();
+  });
   document.addEventListener("mousemove", (e) => {
     const isLow = e.clientY >= innerHeight - (showsTaskbar ? 24 : 2);
     if (isLow === showsTaskbar) return;
     showsTaskbar = isLow;
-    tell(isLow ? "show-taskbar" : "hide-taskbar");
+    if (isLow) {
+      clearTimeout(unlockTimer);
+      if (!lockedHeight) {
+        lockedHeight = innerHeight;
+        document.documentElement.style.setProperty("--app-h", `${lockedHeight}px`);
+      }
+      tell("show-taskbar");
+    } else {
+      tell("hide-taskbar");
+      clearTimeout(unlockTimer);
+      unlockTimer = setTimeout(unlockHeight, 220);
+    }
   });
   tell("ready");
 }
@@ -2775,8 +2809,17 @@ function windowFrame() {
 async function begin() {
   document.addEventListener("keydown", onTab);
   windowFrame();
+  setupLanguageSwitch();
   drawMenu();
   await refresh();
+  const savedLang = status?.config?.language;
+  if ((savedLang === "en" || savedLang === "zh") && savedLang !== currentLang) {
+    currentLang = savedLang;
+    try { localStorage.setItem("hwps_lang", savedLang); } catch { /* ignore */ }
+    applyStaticChrome();
+    drawMenu();
+    await refresh();
+  }
   $("notices").replaceChildren(...(status?.notices ?? []).map((text) => el("p.notice", {}, text)));
   await go("home");
   if (status && !status.offline && status.config?.check_updates_on_startup !== false) {
