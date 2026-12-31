@@ -809,37 +809,31 @@ pub(super) fn edit_heroes(tx: &Transaction, uid: i64, edits: &[HeroEdit]) -> Res
     Ok(lines)
 }
 
+/// Default dominion skill for quick-unlock: 10961 = 西风的神威 (Might of the West Wind) Lv. 5
+/// (verified against 1.62.0 `growth_tables.json` dominions["11005"]).
+pub(super) const DEFAULT_DEMIGOD_SKILL: i32 = 10961;
+pub(super) const DEFAULT_DEMIGOD_LEVEL: u8 = 5;
+
 /// What `complete_heroes` brings to its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Completion {
-    /// Everything about the strength of a hero but the level, the traits and the equipment.
-    Growth,
+    /// Learned skills of owned heroes (and skill-book skills for the protagonist), without touching level or classes.
+    Skills,
     Skins,
 }
 
-/// The change that completes a hero. What the player chose already, like a class, stays.
+/// The change that completes the requested aspect of a hero.
 fn completion(h: &HeroView, what: Completion) -> HeroEdit {
-    if what == Completion::Skins {
-        let missing = h.skins.iter().filter(|s| !s.free && !s.owned && !COSTUME_IDS.contains(&s.id.into()));
-        let skins = missing.map(|s| s.id).collect();
-        return HeroEdit { hero_idx: h.idx, skins, ..Default::default() };
-    }
-    let is_leader = h.id == PROTAGONIST;
-    let next: Vec<&ClassView> =
-        h.steps.iter().filter(|s| s.chosen.is_none()).filter_map(|s| s.choices.first()).collect();
-    let skills = h.skills.iter().chain(&h.learnable).chain(next.iter().flat_map(|c| &c.skills));
-    let known = h.demigod.map(|(id, _)| id);
-    let god = h.demigod_skills.iter().find(|s| Some(s.id) == known).or(h.demigod_skills.first());
-    HeroEdit {
-        hero_idx: h.idx,
-        rarity: Some(h.max_rarity),
-        classes: next.iter().map(|c| c.id).collect(),
-        skills: skills.map(|s| (s.id, s.max)).collect(),
-        god_roads: if is_leader { GOD_ROADS.map(|kind| (kind, road_end(kind))).collect() } else { Vec::new() },
-        demigod: god.map(|s| (s.id, s.max)),
-        friendship: (h.max_friendship > 0).then_some(h.max_friendship),
-        weapon_skin_slot: h.weapon_skin_slot.is_some(),
-        ..Default::default()
+    match what {
+        Completion::Skins => {
+            let missing = h.skins.iter().filter(|s| !s.free && !s.owned && !COSTUME_IDS.contains(&s.id.into()));
+            let skins = missing.map(|s| s.id).collect();
+            HeroEdit { hero_idx: h.idx, skins, ..Default::default() }
+        }
+        Completion::Skills => {
+            let skills = h.skills.iter().chain(&h.learnable).map(|s| (s.id, s.max)).collect();
+            HeroEdit { hero_idx: h.idx, skills, ..Default::default() }
+        }
     }
 }
 
@@ -853,6 +847,41 @@ pub(super) fn complete_heroes(tx: &Transaction, uid: i64, what: Completion) -> R
         changed += usize::from(!lines.is_empty());
     }
     Ok(changed)
+}
+
+/// Unlocks demigod awakening for owned non-mod heroes that support it and are not awakened yet.
+/// Raises rarity to EX (`DEMIGOD_RARITY`) first when needed, and defaults to West Wind Lv. 5 (`10961`).
+/// Heroes that already have a dominion skill stay untouched. Returns `(unlocked, raised_to_ex)`.
+pub(super) fn unlock_demigods(tx: &Transaction, uid: i64) -> Result<(usize, usize)> {
+    let skins = owned_skins(tx, uid)?;
+    let empty_bag = HashSet::new();
+    let (mut unlocked, mut raised_rarity) = (0usize, 0usize);
+    for hero in load_heroes(tx, uid, None)?.iter().filter(|h| !HERO_IDS.contains(&h.hero_table_id)) {
+        let view = hero_view(hero, &[], &skins, &empty_bag);
+        if view.demigod.is_some() || view.demigod_skills.is_empty() {
+            continue;
+        }
+        let chosen = view
+            .demigod_skills
+            .iter()
+            .find(|s| s.id == DEFAULT_DEMIGOD_SKILL)
+            .map(|s| (s.id, DEFAULT_DEMIGOD_LEVEL.min(s.max)))
+            .or_else(|| view.demigod_skills.first().map(|s| (s.id, s.max)));
+        let Some(demigod) = chosen else { continue };
+        let needs_ex = view.rarity < DEMIGOD_RARITY;
+        let edit = HeroEdit {
+            hero_idx: view.idx,
+            rarity: needs_ex.then_some(DEMIGOD_RARITY),
+            demigod: Some(demigod),
+            ..Default::default()
+        };
+        let lines = edit_heroes(tx, uid, &[edit])?;
+        if !lines.is_empty() {
+            unlocked += 1;
+            raised_rarity += usize::from(needs_ex);
+        }
+    }
+    Ok((unlocked, raised_rarity))
 }
 
 fn option_text(options: &[(u16, u16)]) -> String {
@@ -1127,7 +1156,9 @@ mod tests {
     #[test]
     fn every_hero_can_get_everything_the_view_offers() {
         let (_dir, s) = ready();
-        s.edit(ACC, &SaveEdit { quick: vec![Quick::AllGuards, Quick::MaxLevels], ..Default::default() }).unwrap();
+        s.edit(ACC, &SaveEdit { quick: vec![Quick::AllGuards], ..Default::default() }).unwrap();
+        let max_lv = growth_tables().values.max_hero_level;
+        set(&s, &format!("UPDATE heroes SET lv = {max_lv}"));
         let roster = s.roster(ACC).unwrap().heroes;
         let full = |h: &HeroView| {
             assert!(h.rarity >= h.min_rarity && h.rarity <= h.max_rarity, "{}", h.name);

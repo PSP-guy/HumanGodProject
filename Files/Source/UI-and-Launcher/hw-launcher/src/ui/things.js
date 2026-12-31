@@ -8,7 +8,7 @@ const isLook = (id) => catalog.links.weapon_looks.includes(id);
 /** Folder and file names for `icon`; the large one falls back to the small one. */
 const pictureOf = (row, isLarge) => {
   const folder = isGear(row) ? (row[4] ? "stigma_art" : "weapon_art") : "item_icons";
-  return isLarge ? ["item_art", row[2], `${folder}/${row[2]}`] : [folder, row[2]];
+  return isLarge ? ["item_art", row[2], `${folder}/${row[2]}`] : [folder, row[2], `item_art/${row[2]}`];
 };
 
 /** The row of an item, weapon or stigma; their numbers never meet. */

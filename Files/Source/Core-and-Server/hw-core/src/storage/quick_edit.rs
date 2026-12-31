@@ -1,5 +1,6 @@
 //! Large changes with one click in the launcher. Each says in one line what it did, or nothing when the save is like
-//! that already, so doing it twice does no harm. Nothing the player has gets less, except what `ClearMoney` says.
+//! that already, so doing it twice does no harm (except `AddAccessories`, which stacks +3 up to its cap). Nothing the
+//! player has gets less, except what `ClearMoney` and reset actions explicitly say.
 //!
 //! What comes from mods stays as it is: the player changes that where the mods are.
 
@@ -11,19 +12,26 @@ use serde::Deserialize;
 
 use crate::catalog::catalog;
 use crate::gacha_tables::gacha_tables;
-use crate::game_tables::PROTAGONIST;
 use crate::growth_tables::growth_tables;
-use crate::item_tables::{item_tables, Options};
-use crate::reset_clock::day_number;
+use crate::reset_clock::{day_number, week_number};
 use crate::shop_tables::shop_tables;
-use crate::stage_tables::{stage_tables, DAILY_STAGE, MAIN_STAGE};
+use crate::stage_tables::{stage_tables, BOSS_TICKET, DAILY_STAGE, MAIN_STAGE, WISH_TICKET};
 use crate::storage::edit_ops::{add_guards, MAX_AMOUNT};
 use crate::storage::gear_ops::load_gear;
-use crate::storage::growth_edit::{complete_heroes, Completion};
+use crate::storage::growth_edit::{complete_heroes, unlock_demigods, Completion};
 use crate::storage::ledger::{self, Good};
 use crate::storage::reward_ops::Gains;
-use crate::storage::{byte, now_ms, tutorial_ops};
-use crate::table::{GEAR_IDS, HERO_IDS, ITEM_IDS};
+use crate::storage::{byte, now_ms, tutorial_ops, word};
+use crate::table::{GEAR_IDS, HERO_IDS};
+
+/// Guards excluded from `AllFemaleGuards`:
+/// 6 = Canisk (卡尼斯克), 26 = Gulsni (古尔斯尼), 34 = Gulam (古拉姆).
+/// Verified against 1.62.0 `Hero.json` and `catalog.json`.
+const EXCLUDED_MALE_GUARDS: [i32; 3] = [6, 26, 34];
+
+/// Each click of `AddAccessories` adds 3 copies per accessory, clamped at 999 (exact multiple of 3).
+pub const ACCESSORY_STEP: i64 = 3;
+pub const ACCESSORY_CAP: i64 = 999;
 
 /// In the order in which they happen: the later ones find what the earlier ones brought.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -33,48 +41,33 @@ pub enum Quick {
     ClearStages,
     MaxFaith,
     AllGuards,
-    MaxLevels,
-    MaxGrowth,
+    AllFemaleGuards,
+    MaxOwnedSkills,
+    UnlockDemigods,
     AllSkins,
-    MaxGear,
     AllWeapons,
-    AllStigmata,
-    AllItems,
-    AllLooks,
+    AllLobbies,
+    AddAccessories,
     MaxSpace,
     MaxMoney,
     ClearMoney,
-    RefillDay,
-    /// All of the above that give something.
-    Everything,
+    ResetWish,
+    ResetBoss,
+    ResetCrack,
 }
-
-const EVERYTHING: [Quick; 14] = [
-    Quick::SkipTutorial,
-    Quick::ClearStages,
-    Quick::MaxFaith,
-    Quick::AllGuards,
-    Quick::MaxLevels,
-    Quick::MaxGrowth,
-    Quick::AllSkins,
-    Quick::MaxGear,
-    Quick::AllWeapons,
-    Quick::AllStigmata,
-    Quick::AllItems,
-    Quick::AllLooks,
-    Quick::MaxSpace,
-    Quick::MaxMoney,
-];
-
-/// Every hero can wear several of the same accessory.
-const ACCESSORIES: i64 = 99;
-/// Critical damage helps every hero.
-const FAVOURITE_STAT: u16 = 52;
 
 impl Quick {
     /// The tutorial goes on when certain heroes join, so nobody may be there before their time.
     fn needs_tutorial(self) -> bool {
-        matches!(self, Self::ClearStages | Self::AllGuards | Self::MaxLevels | Self::MaxGrowth | Self::AllSkins)
+        matches!(
+            self,
+            Self::ClearStages
+                | Self::AllGuards
+                | Self::AllFemaleGuards
+                | Self::MaxOwnedSkills
+                | Self::UnlockDemigods
+                | Self::AllSkins
+        )
     }
 
     fn run(self, tx: &Transaction, uid: i64) -> Result<Option<String>> {
@@ -83,28 +76,25 @@ impl Quick {
             Self::ClearStages => clear_stages(tx, uid),
             Self::MaxFaith => max_faith(tx, uid),
             Self::AllGuards => all_guards(tx, uid),
-            Self::MaxLevels => max_levels(tx, uid),
-            Self::MaxGrowth => heroes(tx, uid, Completion::Growth, "突破、职业、技能等全部拉满"),
-            Self::AllSkins => heroes(tx, uid, Completion::Skins, "服装全部解锁"),
-            Self::MaxGear => max_gear(tx, uid),
+            Self::AllFemaleGuards => all_female_guards(tx, uid),
+            Self::MaxOwnedSkills => max_owned_skills(tx, uid),
+            Self::UnlockDemigods => unlock_all_demigods(tx, uid),
+            Self::AllSkins => all_skins(tx, uid),
             Self::AllWeapons => all_weapons(tx, uid),
-            Self::AllStigmata => all_stigmata(tx, uid),
-            Self::AllItems => all_items(tx, uid),
-            Self::AllLooks => all_looks(tx, uid),
+            Self::AllLobbies => all_lobbies(tx, uid),
+            Self::AddAccessories => add_accessories(tx, uid),
             Self::MaxSpace => max_space(tx, uid),
             Self::MaxMoney => max_money(tx, uid),
             Self::ClearMoney => clear_money(tx, uid),
-            Self::RefillDay => refill_day(tx, uid),
-            Self::Everything => Ok(None),
+            Self::ResetWish => reset_wish(tx, uid),
+            Self::ResetBoss => reset_boss(tx, uid),
+            Self::ResetCrack => reset_crack(tx, uid),
         }
     }
 }
 
 pub(super) fn run(tx: &Transaction, uid: i64, wanted: &[Quick]) -> Result<Vec<String>> {
     let mut wanted = wanted.to_vec();
-    if wanted.contains(&Quick::Everything) {
-        wanted.extend(EVERYTHING);
-    }
     wanted.sort_unstable();
     wanted.dedup();
     let mut lines = Vec::new();
@@ -199,54 +189,33 @@ fn all_guards(tx: &Transaction, uid: i64) -> Result<Option<String>> {
     add_guards(tx, uid, &guards)
 }
 
-/// The protagonist comes along, because nobody can pass that level.
-fn max_levels(tx: &Transaction, uid: i64) -> Result<Option<String>> {
-    let tables = growth_tables();
-    let max = tables.values.max_hero_level;
-    let mut low: Vec<(i64, i32, u8)> = tx
-        .prepare("SELECT hero_idx, hero_table_id, lv FROM heroes WHERE uid = ?1 AND lv < ?2")?
-        .query_map(params![uid, max], |r| Ok((r.get(0)?, r.get(1)?, byte(r, 2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    low.retain(|hero| !HERO_IDS.contains(&hero.1));
-    for (idx, id, _) in &low {
-        let exp = tables.hero(*id).map_or(0, |growth| tables.exp_for(growth, max));
-        tx.execute("UPDATE heroes SET lv = ?1, exp = MAX(exp, ?2) WHERE hero_idx = ?3", params![max, exp, idx])?;
-    }
-    if low.is_empty() {
+fn all_female_guards(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let mut guards = gacha_tables().released_guards(now_ms());
+    guards.retain(|id| !HERO_IDS.contains(id) && !EXCLUDED_MALE_GUARDS.contains(id));
+    add_guards(tx, uid, &guards)
+}
+
+fn max_owned_skills(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let changed = complete_heroes(tx, uid, Completion::Skills)?;
+    Ok((changed > 0).then(|| format!("{changed} 名已拥有角色的技能已升至满级")))
+}
+
+fn unlock_all_demigods(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let (unlocked, raised_rarity) = unlock_demigods(tx, uid)?;
+    if unlocked == 0 {
         return Ok(None);
     }
-    let main = low
-        .iter()
-        .find(|h| h.1 == PROTAGONIST)
-        .map(|h| format!("{} {} → {max}", catalog().hero_name(PROTAGONIST), h.2));
-    let others = low.iter().filter(|h| h.1 != PROTAGONIST).count();
-    let others = (others > 0).then(|| format!("{others} 名角色升到 {max} 级"));
-    Ok(Some(format!("等级：{}", [main, others].into_iter().flatten().collect::<Vec<_>>().join("，"))))
+    let msg = if raised_rarity > 0 {
+        format!("为 {unlocked} 名角色解锁半神化（默认「西风的神威」Lv.5），其中 {raised_rarity} 名同步提升至 EX 品级")
+    } else {
+        format!("为 {unlocked} 名角色解锁半神化（默认「西风的神威」Lv.5）")
+    };
+    Ok(Some(msg))
 }
 
-/// Growth has needs in levels, so it brings them along.
-fn heroes(tx: &Transaction, uid: i64, what: Completion, done: &str) -> Result<Option<String>> {
-    let levels = if what == Completion::Growth { max_levels(tx, uid)? } else { None };
-    let changed = complete_heroes(tx, uid, what)?;
-    let line = (changed > 0).then(|| format!("{changed} 名角色的{done}"));
-    let lines: Vec<_> = [levels, line].into_iter().flatten().collect();
-    Ok((!lines.is_empty()).then(|| lines.join("；")))
-}
-
-/// What is in the bag or worn. The options of stigmata stay.
-fn max_gear(tx: &Transaction, uid: i64) -> Result<Option<String>> {
-    let mut raised = 0;
-    for gear in load_gear(tx, uid, None)? {
-        let id = gear.data.inheritance_table_id;
-        let Some(row) = growth_tables().gear(id).filter(|_| !GEAR_IDS.contains(&id)) else { continue };
-        let skill = growth_tables().max_skill_of_weapon(id);
-        raised += tx.execute(
-            "UPDATE inheritances SET lv = MAX(lv, ?1), skill_lv = MAX(skill_lv, ?2), exp = 0
-             WHERE inheritance_idx = ?3 AND (lv < ?1 OR skill_lv < ?2)",
-            params![row.max_lv, skill, gear.data.inheritance_idx],
-        )?;
-    }
-    Ok((raised > 0).then(|| format!("{raised} 件武器和圣痕升到满级，武器突破到最高")))
+fn all_skins(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let changed = complete_heroes(tx, uid, Completion::Skins)?;
+    Ok((changed > 0).then(|| format!("{changed} 名已拥有角色的服装已全部解锁")))
 }
 
 /// Gives one of each, at the highest level.
@@ -281,62 +250,24 @@ fn all_weapons(tx: &Transaction, uid: i64) -> Result<Option<String>> {
     Ok((!goods.is_empty()).then(|| format!("新增 {} 种武器各一把，满级，能突破的都是 +{max}", goods.len())))
 }
 
-/// The favourite stat as often as possible, each at its highest value.
-fn best_options(id: i32) -> Options {
-    let (count, choices) = item_tables().option_choices(id);
-    let best = choices.iter().find(|c| c.0 == FAVOURITE_STAT).or(choices.first()).map_or((0, 0), |c| (c.0, c.2));
-    std::array::from_fn(|i| if i < count { best } else { (0, 0) })
-}
-
-fn all_stigmata(tx: &Transaction, uid: i64) -> Result<Option<String>> {
-    let owned: HashSet<i32> = load_gear(tx, uid, None)?.iter().map(|g| g.data.inheritance_table_id).collect();
-    let missing = game_gear(true).filter(|id| !owned.contains(id));
-    let good = |id| match best_options(id) {
-        // The lowest grade has no options.
-        [(0, _), ..] => Good::Weapon { id, count: 1 },
-        options => Good::ChosenStigma { id, count: 1, options },
-    };
-    let goods: Vec<_> = missing.map(good).collect();
-    give_gear(tx, uid, &goods)?;
-    Ok((!goods.is_empty()).then(|| format!("新增 {} 种圣痕各一件，满级，副属性是暴击伤害", goods.len())))
-}
-
-/// As many of each item as the game stacks. Boxes that open by themselves cannot lie in the bag, and what only unlocks
-/// a costume or a background is of no use there.
-fn all_items(tx: &Transaction, uid: i64) -> Result<Option<String>> {
-    let (items, growth) = (item_tables(), growth_tables());
-    let mut raised = 0;
-    for item in catalog().items.iter().filter(|item| !ITEM_IDS.contains(&item.0)) {
-        let (id, most) = (item.0, item.8);
-        let unlocks = items.lobby_of(id).is_some() || !growth.skins_of(id).is_empty();
-        if unlocks || items.item_box(id).is_some_and(|b| b.instant) {
-            continue;
-        }
-        raised += tx.execute(
-            "INSERT INTO items (uid, item_table_id, count) VALUES (?1, ?2, ?3)
-             ON CONFLICT(uid, item_table_id) DO UPDATE SET count = excluded.count WHERE count < excluded.count",
-            params![uid, id, most],
-        )?;
-    }
-    Ok((raised > 0).then(|| format!("{raised} 种道具补到 9999 个，每种只能有一个的补到 1 个")))
-}
-
-fn all_looks(tx: &Transaction, uid: i64) -> Result<Option<String>> {
-    let (mut lobbies, mut accessories) = (0, 0);
+fn all_lobbies(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let mut lobbies = 0usize;
     for id in &shop_tables().lobbies {
         lobbies += tx.execute("INSERT OR IGNORE INTO lobbies (uid, lobby_id) VALUES (?1, ?2)", params![uid, id])?;
     }
+    Ok((lobbies > 0).then(|| format!("解锁 {lobbies} 个圣所")))
+}
+
+fn add_accessories(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let mut updated = 0usize;
     for id in &shop_tables().accessories {
-        accessories += tx.execute(
+        updated += tx.execute(
             "INSERT INTO accessories (uid, table_id, count) VALUES (?1, ?2, ?3)
-             ON CONFLICT(uid, table_id) DO UPDATE SET count = excluded.count WHERE count < excluded.count",
-            params![uid, id, ACCESSORIES],
+             ON CONFLICT(uid, table_id) DO UPDATE SET count = MIN(count + ?3, ?4) WHERE count < ?4",
+            params![uid, id, ACCESSORY_STEP, ACCESSORY_CAP],
         )?;
     }
-    let lobbies = (lobbies > 0).then(|| format!("解锁 {lobbies} 个圣所"));
-    let accessories = (accessories > 0).then(|| format!("{accessories} 种饰品补到 {ACCESSORIES} 个"));
-    let lines: Vec<_> = [lobbies, accessories].into_iter().flatten().collect();
-    Ok((!lines.is_empty()).then(|| lines.join("，")))
+    Ok((updated > 0).then(|| format!("{updated} 种饰品各增加 {ACCESSORY_STEP} 件（单种上限 {ACCESSORY_CAP} 件）")))
 }
 
 fn max_space(tx: &Transaction, uid: i64) -> Result<Option<String>> {
@@ -375,78 +306,107 @@ fn clear_money(tx: &Transaction, uid: i64) -> Result<Option<String>> {
     Ok((!lines.is_empty()).then(|| lines.join("，")))
 }
 
-/// Tickets, daily stages and the quick collections, as a new day would do. What was collected stays collected.
-fn refill_day(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+/// Restores today's Wish entry tickets and clears today's daily Wish stage completions.
+fn reset_wish(tx: &Transaction, uid: i64) -> Result<Option<String>> {
     let today = day_number(now_ms());
     let mut changed = 0;
-    for (kind, full) in &stage_tables().tickets {
+    if let Some(&full) = stage_tables().tickets.get(&WISH_TICKET) {
         changed += tx.execute(
             "UPDATE tickets SET count = MAX(count, ?1), bought = 0
              WHERE uid = ?2 AND kind = ?3 AND day = ?4 AND (count < ?1 OR bought > 0)",
-            params![full, uid, kind, today],
+            params![full, uid, WISH_TICKET, today],
         )?;
     }
-    for sql in [
+    changed += tx.execute(
         "UPDATE daily_stages SET done = 0 WHERE uid = ?1 AND day = ?2 AND done <> 0",
-        "UPDATE accounts SET boosts = 0 WHERE uid = ?1 AND boost_day = ?2 AND boosts > 0",
-        "UPDATE accounts SET story_boosts = 0 WHERE uid = ?1 AND story_boost_day = ?2 AND story_boosts > 0",
-    ] {
-        changed += tx.execute(sql, params![uid, today])?;
+        params![uid, today],
+    )?;
+    Ok((changed > 0).then(|| "今日愿望入场券与愿望关卡状态已重置".into()))
+}
+
+/// Restores today's Bounty (Boss) entry tickets and resets today's crystal purchase count while keeping extra tickets.
+fn reset_boss(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let today = day_number(now_ms());
+    let Some(&full) = stage_tables().tickets.get(&BOSS_TICKET) else {
+        return Ok(None);
+    };
+    let changed = tx.execute(
+        "UPDATE tickets SET count = MAX(count, ?1), bought = 0
+         WHERE uid = ?2 AND kind = ?3 AND day = ?4 AND (count < ?1 OR bought > 0)",
+        params![full, uid, BOSS_TICKET, today],
+    )?;
+    Ok((changed > 0).then(|| "今日讨伐入场券与购买次数已重置".into()))
+}
+
+/// Resets this week's Rift (Crack) reward progress for normal rifts (preserving highest floor) and resets deep rifts.
+fn reset_crack(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let this_week = week_number(now_ms());
+    let rows: Vec<(u16, u16, u16, u16)> = tx
+        .prepare("SELECT region, best, paid, limit_paid FROM crack_progress WHERE uid = ?1 AND week = ?2")?
+        .query_map(params![uid, this_week], |r| Ok((word(r, 0)?, word(r, 1)?, word(r, 2)?, word(r, 3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut normal, mut deep) = (0usize, 0usize);
+    for (region, best, paid, limit_paid) in rows {
+        if stage_tables().is_deep(region) {
+            if best > 0 || paid > 0 || limit_paid > 0 {
+                tx.execute("DELETE FROM crack_progress WHERE uid = ?1 AND region = ?2", params![uid, region])?;
+                deep += 1;
+            }
+        } else if paid > 0 || limit_paid > 0 {
+            tx.execute(
+                "UPDATE crack_progress SET paid = 0, limit_paid = 0 WHERE uid = ?1 AND region = ?2",
+                params![uid, region],
+            )?;
+            normal += 1;
+        }
     }
-    Ok((changed > 0).then(|| "今天的门票、每日关卡和快速领取次数恢复到没用过的样子".into()))
+    let mut parts = Vec::new();
+    if normal > 0 {
+        parts.push(format!("{normal} 个普通裂缝的本周奖励进度已重置（保留历史最高层数）"));
+    }
+    if deep > 0 {
+        parts.push(format!("{deep} 个深层裂缝的本周层数与奖励进度已清空"));
+    }
+    Ok((!parts.is_empty()).then(|| parts.join("，")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game_tables::PROTAGONIST;
     use crate::storage::edit_ops::SaveEdit;
+    use crate::storage::growth_edit::{DEFAULT_DEMIGOD_LEVEL, DEFAULT_DEMIGOD_SKILL};
+    use crate::storage::growth_ops::DEMIGOD_RARITY;
     use crate::storage::test_support::*;
     use crate::storage::NormalizedStore;
 
-    const ALL: [Quick; 16] = {
-        let mut all = [Quick::ClearMoney; 16];
-        let mut i = 0;
-        while i < EVERYTHING.len() {
-            all[i] = EVERYTHING[i];
-            i += 1;
-        }
-        all[15] = Quick::RefillDay;
-        all
-    };
+    const ALL: [Quick; 17] = [
+        Quick::SkipTutorial,
+        Quick::ClearStages,
+        Quick::MaxFaith,
+        Quick::AllGuards,
+        Quick::AllFemaleGuards,
+        Quick::MaxOwnedSkills,
+        Quick::UnlockDemigods,
+        Quick::AllSkins,
+        Quick::AllWeapons,
+        Quick::AllLobbies,
+        Quick::AddAccessories,
+        Quick::MaxSpace,
+        Quick::MaxMoney,
+        Quick::ClearMoney,
+        Quick::ResetWish,
+        Quick::ResetBoss,
+        Quick::ResetCrack,
+    ];
 
     fn quick(s: &NormalizedStore, quick: Quick) -> Result<Vec<String>> {
         Ok(s.edit(ACC, &SaveEdit { quick: vec![quick], ..Default::default() })?.0)
     }
 
-    #[test]
-    fn everything_fills_a_new_save_and_does_nothing_the_second_time() {
-        let (_dir, s) = store();
-        s.current_wealth(ACC).unwrap();
-        let said = s.preview_edit(ACC, &SaveEdit { quick: vec![Quick::Everything], ..Default::default() }).unwrap();
-        assert_eq!(quick(&s, Quick::Everything).unwrap(), said);
-        assert!(said.len() >= 12, "{said:#?}");
-        assert!(quick(&s, Quick::Everything).unwrap_err().to_string().contains("没有需要修改"));
-        for one in EVERYTHING {
-            assert!(quick(&s, one).is_err(), "{one:?} is part of everything");
-        }
-
-        let roster = s.roster(ACC).unwrap();
-        assert!(roster.missing.is_empty() && roster.god_roads.iter().all(|r| r.1 == r.2));
-        for h in &roster.heroes {
-            assert_eq!((h.lv, h.rarity, h.friendship), (60, h.max_rarity, h.max_friendship), "{}", h.name);
-            assert!(h.steps.iter().all(|k| k.chosen.is_some()) && h.learnable.is_empty(), "{}", h.name);
-            assert!(h.skills.iter().all(|k| k.lv == k.max) && h.skins.iter().all(|k| k.owned), "{}", h.name);
-            assert!(h.demigod.is_some() || h.demigod_skills.is_empty(), "{}", h.name);
-            assert!(h.own_weapon.as_ref().is_none_or(|w| w.skill_lv == 5) && h.weapon_skin_slot != Some(false));
-        }
-        assert!(roster.gear.iter().all(|g| g.lv == g.max_lv && (g.skill_lv == 5 || g.skill_lv == 0)));
-        let have: HashSet<i32> = roster.gear.iter().map(|g| g.id).collect();
-        assert!(catalog().gear.iter().all(|g| have.contains(&g.0)));
-        assert!(s.load_account_bundle(ACC).unwrap().items.iter().filter(|i| i.count == 9999).count() > 600);
-        let info = crate::storage::backup::read_info(s.db_path(), ACC).unwrap().unwrap();
-        for (now, all) in [info.faith_progress, info.hero_progress, info.main_progress, info.side_progress] {
-            assert_eq!(now, all);
-        }
+    fn set_up(s: &NormalizedStore) {
+        protagonist(s);
+        quick(s, Quick::SkipTutorial).unwrap();
     }
 
     #[test]
@@ -468,54 +428,107 @@ mod tests {
     }
 
     #[test]
-    fn what_the_player_has_never_gets_less() {
+    fn all_female_guards_excludes_only_gulam_canisk_and_gulsni() {
         let (_dir, s) = store();
         set_up(&s);
-        give(&s, 66, 20_000);
-        set(&s, "UPDATE accounts SET gold = 5000000000, faith_lv = 60, faith_exp = 7");
-        quick(&s, Quick::Everything).unwrap();
-        let now = s.load_account_bundle(ACC).unwrap();
-        assert!(count_of(&s, 66) >= 20_000 && now.account.gold >= 5_000_000_000);
-        assert_eq!(now.account.cash_free as i64, MAX_AMOUNT);
-    }
-
-    fn set_up(s: &NormalizedStore) {
-        protagonist(s);
-        quick(s, Quick::SkipTutorial).unwrap();
-    }
-
-    #[test]
-    fn a_choice_of_the_player_stays() {
-        let (_dir, s) = store();
-        set_up(&s);
-        let two = hero(&s, 2, 60, 5);
-        quick(&s, Quick::MaxGrowth).unwrap();
-        let view = |idx| s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == idx).unwrap();
-        let options = |h: &crate::storage::growth_edit::HeroView| h.steps.iter().map(|k| k.choices.len()).max();
-        let taken = view(two);
-        assert!(options(&taken).is_some());
-        let worn = taken.skin;
-        quick(&s, Quick::AllSkins).unwrap();
-        assert_eq!(view(two).skin, worn, "the hero keeps the clothes");
-        let god = s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.demigod.is_some());
-        if let Some(god) = god {
-            let other = god.demigod_skills.last().unwrap().id;
-            let sql =
-                format!("UPDATE heroes SET demigod_skill = {other}, demigod_skill_lv = 1 WHERE hero_idx = {}", god.idx);
-            set(&s, &sql);
-            quick(&s, Quick::MaxGrowth).unwrap();
-            assert_eq!(view(god.idx).demigod, Some((other, 5)));
+        quick(&s, Quick::AllFemaleGuards).unwrap();
+        let owned: HashSet<i32> = s.roster(ACC).unwrap().heroes.into_iter().map(|h| h.id).collect();
+        for excluded in EXCLUDED_MALE_GUARDS {
+            assert!(!owned.contains(&excluded), "hero {excluded} should be excluded");
         }
+        // Other guards (including 7 Yeon Chaeyoung, 9 Kilon, 11 Platina, 31 Hongpamang) stay included.
+        for included in [7, 9, 11, 31] {
+            assert!(owned.contains(&included), "hero {included} should be included");
+        }
+        assert!(quick(&s, Quick::AllFemaleGuards).unwrap_err().to_string().contains("没有需要修改"));
+        // AllGuards can still recruit the excluded male guards from the pool afterwards.
+        let added = quick(&s, Quick::AllGuards).unwrap();
+        assert!(!added.is_empty());
+        let owned_after: HashSet<i32> = s.roster(ACC).unwrap().heroes.into_iter().map(|h| h.id).collect();
+        assert!(owned_after.contains(&6) && owned_after.contains(&26));
     }
 
     #[test]
-    fn mercenaries_grow_as_well() {
+    fn max_owned_skills_raises_skills_without_touching_levels_or_classes() {
         let (_dir, s) = store();
         set_up(&s);
-        let idx = hero(&s, 501, 1, 1);
-        quick(&s, Quick::MaxGrowth).unwrap();
-        let h = s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == idx).unwrap();
-        assert!(h.mercenary && h.lv == 60 && h.rarity == h.max_rarity && h.steps.iter().all(|k| k.chosen.is_some()));
+        let two = hero(&s, 2, 7, 2);
+        let before = s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == two).unwrap();
+        quick(&s, Quick::MaxOwnedSkills).unwrap();
+        let roster = s.roster(ACC).unwrap();
+        let after = roster.heroes.iter().find(|h| h.idx == two).unwrap();
+        assert_eq!((after.lv, after.rarity, after.friendship), (before.lv, before.rarity, before.friendship));
+        assert_eq!(after.classes, before.classes);
+        assert!(after.skills.iter().all(|sk| sk.lv == sk.max));
+        let main = roster.heroes.iter().find(|h| h.id == PROTAGONIST).unwrap();
+        assert!(main.learnable.is_empty() && main.skills.iter().all(|sk| sk.lv == sk.max));
+        assert!(roster.god_roads.iter().all(|r| r.1 == 0), "god roads stay untouched");
+        assert!(quick(&s, Quick::MaxOwnedSkills).unwrap_err().to_string().contains("没有需要修改"));
+    }
+
+    #[test]
+    fn unlock_demigods_raises_to_ex_defaults_to_west_wind_and_keeps_existing() {
+        let (_dir, s) = store();
+        set_up(&s);
+        // Hero 19 (Lois) and hero 16 (Pantri) support demigod; hero 19 starts below EX.
+        let low = hero(&s, 19, 10, 2);
+        let preset = hero(&s, 16, 10, 6);
+        let alt_skill = s
+            .roster(ACC)
+            .unwrap()
+            .heroes
+            .into_iter()
+            .find(|h| h.idx == preset)
+            .unwrap()
+            .demigod_skills
+            .into_iter()
+            .find(|sk| sk.id != DEFAULT_DEMIGOD_SKILL)
+            .unwrap()
+            .id;
+        set(
+            &s,
+            &format!(
+                "UPDATE heroes SET demigod_group = 1, demigod_skill = {alt_skill}, demigod_skill_lv = 2 WHERE hero_idx = {preset}"
+            ),
+        );
+        // Hero 2 (Min Eunsol) does not support demigod.
+        let plain = hero(&s, 2, 10, 2);
+
+        let lines = quick(&s, Quick::UnlockDemigods).unwrap();
+        assert!(lines[0].contains("西风的神威") && lines[0].contains("EX"), "{lines:?}");
+        let view = |idx| s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == idx).unwrap();
+        let low_after = view(low);
+        assert_eq!(low_after.rarity, DEMIGOD_RARITY);
+        assert_eq!(low_after.demigod, Some((DEFAULT_DEMIGOD_SKILL, DEFAULT_DEMIGOD_LEVEL)));
+        let preset_after = view(preset);
+        assert_eq!(preset_after.rarity, 6, "existing rarity above EX stays");
+        assert_eq!(preset_after.demigod, Some((alt_skill, 2)), "existing dominion stays");
+        let plain_after = view(plain);
+        assert_eq!((plain_after.rarity, plain_after.demigod), (2, None));
+        assert!(quick(&s, Quick::UnlockDemigods).unwrap_err().to_string().contains("没有需要修改"));
+    }
+
+    #[test]
+    fn lobbies_and_accessories_work_independently_and_accessories_cap_at_999() {
+        let (_dir, s) = store();
+        set_up(&s);
+        let lobby_line = quick(&s, Quick::AllLobbies).unwrap();
+        assert!(lobby_line[0].contains("圣所"), "{lobby_line:?}");
+        assert!(s.accessories(ACC).unwrap().is_empty(), "lobbies must not touch accessories");
+        assert!(quick(&s, Quick::AllLobbies).unwrap_err().to_string().contains("没有需要修改"));
+
+        quick(&s, Quick::AddAccessories).unwrap();
+        let accs = s.accessories(ACC).unwrap();
+        assert_eq!(accs.len(), shop_tables().accessories.len());
+        assert!(accs.iter().all(|a| a.count == 3));
+
+        quick(&s, Quick::AddAccessories).unwrap();
+        assert!(s.accessories(ACC).unwrap().iter().all(|a| a.count == 6));
+
+        set(&s, &format!("UPDATE accessories SET count = {}", ACCESSORY_CAP - 2));
+        quick(&s, Quick::AddAccessories).unwrap();
+        assert!(s.accessories(ACC).unwrap().iter().all(|a| a.count == ACCESSORY_CAP as i32));
+        assert!(quick(&s, Quick::AddAccessories).unwrap_err().to_string().contains("没有需要修改"));
     }
 
     #[test]
@@ -534,18 +547,67 @@ mod tests {
     }
 
     #[test]
-    fn money_goes_and_the_day_starts_again() {
+    fn wish_boss_and_crack_resets_are_independent_and_idempotent() {
         let (_dir, s) = store();
         set_up(&s);
-        assert!(quick(&s, Quick::RefillDay).is_err(), "nothing was used");
-        s.buy_ticket(ACC, 2).unwrap();
+        assert!(quick(&s, Quick::ResetWish).is_err());
+        assert!(quick(&s, Quick::ResetBoss).is_err());
+        assert!(quick(&s, Quick::ResetCrack).is_err());
+
+        // Use a wish attempt and buy a boss ticket.
+        let main = protagonist(&s);
+        s.buy_ticket(ACC, BOSS_TICKET).unwrap();
         let first = s.load_account_bundle(ACC).unwrap().stages.daily[0].stage_event_table_id;
-        let key = s.start_daily_stage(ACC, first, 0, &[protagonist(&s)]).unwrap();
+        let key = s.start_daily_stage(ACC, first, 0, &[main]).unwrap();
         s.end_daily_stage(ACC, key, &stage_tables().stages[&first].goal).unwrap();
-        quick(&s, Quick::RefillDay).unwrap();
+
+        // ResetWish resets only wish ticket and daily stage, leaving boss bought count untouched.
+        quick(&s, Quick::ResetWish).unwrap();
         let day = s.load_account_bundle(ACC).unwrap().stages;
-        assert!(day.daily[0].is_complete == 0 && day.tickets[0].count == 3 && day.boss_tickets_bought == 0);
-        assert_eq!(day.tickets[1].count, 4, "a bought ticket stays");
+        assert_eq!(day.daily[0].is_complete, 0);
+        assert_eq!(day.tickets.iter().find(|t| t.contents_ticket_type == WISH_TICKET).unwrap().count, 3);
+        assert_eq!(day.boss_tickets_bought, 1);
+        assert!(quick(&s, Quick::ResetWish).is_err());
+
+        // ResetBoss resets bought count and preserves extra tickets.
+        quick(&s, Quick::ResetBoss).unwrap();
+        let day = s.load_account_bundle(ACC).unwrap().stages;
+        assert_eq!(day.boss_tickets_bought, 0);
+        assert_eq!(day.tickets.iter().find(|t| t.contents_ticket_type == BOSS_TICKET).unwrap().count, 4);
+        assert!(quick(&s, Quick::ResetBoss).is_err());
+
+        // Clear normal crack (region 1) and current deep crack, then ResetCrack.
+        set(&s, "UPDATE accounts SET faith_lv = 60");
+        let k1 = s.start_crack(ACC, 1, 1, &[main]).unwrap();
+        s.end_crack(ACC, k1, 3, 2).unwrap();
+        let deep_region = stage_tables().deep_crack(now_ms()).0;
+        let k2 = s.start_crack(ACC, deep_region, 1, &[main]).unwrap();
+        s.end_crack(ACC, k2, 2, 1).unwrap();
+
+        let crack_lines = quick(&s, Quick::ResetCrack).unwrap();
+        assert!(crack_lines[0].contains("普通裂缝") && crack_lines[0].contains("深层裂缝"), "{crack_lines:?}");
+        let bundle = s.load_account_bundle(ACC).unwrap().stages;
+        let normal = bundle.cracks.iter().find(|c| c.crack_region_table_id == 1).unwrap();
+        assert_eq!((normal.achievement_number, normal.reward_number, normal.limit_reward_number), (3, 0, 0));
+        assert!(bundle.cracks.iter().all(|c| c.crack_region_table_id != deep_region));
+        assert!(quick(&s, Quick::ResetCrack).is_err());
+    }
+
+    #[test]
+    fn money_and_skins_and_weapons_and_space_work() {
+        let (_dir, s) = store();
+        set_up(&s);
+        let two = hero(&s, 2, 10, 2);
+        let worn = s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == two).unwrap().skin;
+        quick(&s, Quick::AllSkins).unwrap();
+        let after = s.roster(ACC).unwrap().heroes.into_iter().find(|h| h.idx == two).unwrap();
+        assert_eq!(after.skin, worn);
+        assert!(after.skins.iter().all(|sk| sk.owned));
+        quick(&s, Quick::AllWeapons).unwrap();
+        assert!(quick(&s, Quick::AllWeapons).is_err());
+        quick(&s, Quick::MaxSpace).unwrap();
+        assert!(quick(&s, Quick::MaxSpace).is_err());
+        quick(&s, Quick::MaxMoney).unwrap();
         quick(&s, Quick::ClearMoney).unwrap();
         let account = s.load_account_bundle(ACC).unwrap().account;
         assert_eq!((account.gold, account.cash, account.cash_free), (0, 0, 0));

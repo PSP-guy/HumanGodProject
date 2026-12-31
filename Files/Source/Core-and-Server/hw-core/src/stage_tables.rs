@@ -14,6 +14,7 @@ pub const SUB_STAGE: u8 = 2;
 pub const DAILY_STAGE: u8 = 3;
 
 /// Ticket kinds of the game.
+pub const WISH_TICKET: u8 = 1;
 pub const BOSS_TICKET: u8 = 2;
 
 #[derive(Deserialize)]

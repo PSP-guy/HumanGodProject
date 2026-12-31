@@ -267,6 +267,9 @@ const DRAWINGS = {
   play: "M8.5 5.5v13l10-6.5z",
   skip: "M5 5.5v13l8-6.5zM13 5.5v13l8-6.5z",
   heroes: "M9 11a3.6 3.6 0 1 0 0-7.2A3.6 3.6 0 0 0 9 11zM2.5 20c0-4 2.8-6.3 6.5-6.3s6.5 2.3 6.5 6.3M18.5 8v6M15.5 11h6",
+  female: "M12 13.5a4.8 4.8 0 1 0 0-9.6 4.8 4.8 0 0 0 0 9.6zM12 13.5v7M9 17.5h6",
+  book: "M4.5 5.5c2.2 0 4.8.6 7.5 2.2 2.7-1.6 5.3-2.2 7.5-2.2v12.8c-2.2 0-4.8.6-7.5 2.2-2.7-1.6-5.3-2.2-7.5-2.2zM12 7.7v12.8",
+  shield: "M12 3.5l7.5 3v5.4c0 4.6-3.1 7.7-7.5 9.1-4.4-1.4-7.5-4.5-7.5-9.1V6.5zM9.2 12l2 2 3.8-4",
   levels: "M12 20V5M5.5 11.5L12 5l6.5 6.5M5.5 18L12 11.5l6.5 6.5",
 };
 function drawing(name) {
@@ -527,9 +530,9 @@ pages.home = {
           el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_REPO_URL, tr("GitHub 链接", "GitHub URL")) }, "复制")),
         el("span", {}, tr(`QQ 群：${PROJECT_QQ_GROUP} `, `QQ Group: ${PROJECT_QQ_GROUP} `),
           el("button.mini-copy", { type: "button", onclick: () => copyText(PROJECT_QQ_GROUP, tr("QQ 群号", "QQ Group ID")) }, "复制")),
-        el("span", {}, tr("出 Bug 请点 ", "Found a bug? "),
+        el("span", {}, tr("出 Bug 请点 ", "Bug? "),
           el("button.inline-link", { type: "button", onclick: () => exportLog().then((d) => toast(d?.message)).catch((e) => toast(e.message, true)) }, "导出错误日志"),
-          tr(" 发给 ", " & send to "), el("b", {}, tr("阿爆", "Abao / GitHub Issues")))),
+          tr(" 发给 ", " → "), el("b", {}, tr("阿爆", "Abao / GitHub Issues")))),
       el("div.home-update", { id: "home-update", hidden: true }));
     page.append(el("div.home", {},
       el("div.guest-stage", {}, speech, guest),
@@ -1191,73 +1194,293 @@ pages.saves = {
   },
 };
 
-/** One click each: what it does, a short line for the card and everything the player should know before. */
-const QUICK_EDITS = [
-  ["进度", [
-    { key: "skip_tutorial", icon: "skip", title: "跳过新手教程", short: "直接进入教程之后",
-      text: "前 5 关算作通关，教程送的角色直接加入。", warning: "新手教程会直接算作完成，这份存档不能再从头体验。" },
-    { key: "clear_stages", icon: "event", title: "通关全部关卡", short: "主线支线地下城，三星",
-      text: "主线、支线关卡和地下城全部通关并拿满三星，首次通关奖励照发，剧情里加入的角色也会来。", warning: "剧情会直接算作看完，不能再从头推进；活动关卡不变。" },
-    { key: "max_faith", icon: "levels", title: "信仰等级满级", short: "升到 60 级",
-      text: "信仰等级升到 60 级，各项功能随之开放。", warning: "升级途中的奖励可以在游戏里领取。" },
-  ]],
-  ["角色", [
-    { key: "all_guards", icon: "heroes", title: "解锁全部角色", short: "招齐目前能招到的角色",
-      text: "加入目前能招到的所有角色，已有的不变。佣兵不算在内。", warning: "以后抽卡只会抽到重复的角色，少了收集的乐趣。" },
-    { key: "max_levels", icon: "levels", title: "全员满级", short: "所有角色升到 60 级",
-      text: "所有角色升到 60 级。角色不能超过人神，所以人神也会一起升；信仰等级不变。", warning: "相关的成就奖励会变成可以领取，前期战斗会变得很简单。" },
-    { key: "max_growth", icon: "star", title: "全员养成拉满", short: "突破、职业、技能、好感",
-      text: "所有角色满级，突破、技能、好感、专武等级和半神全部拉满，人神的神之道走到底。已经选好的职业和半神技能不变，没选的取第一个。", warning: "没转职的角色会替你选好职业，之后可以在“角色”页面改。" },
-    { key: "all_skins", icon: "shirt", title: "解锁全部服装", short: "现有角色的所有服装",
-      text: "解锁现有角色的全部服装，正在穿的不变。", warning: "以后获得这些服装时不会再有新鲜感。" },
-  ]],
-  ["装备和道具", [
-    { key: "all_weapons", icon: "sword", title: "武器集齐", short: "每种一把，满级 +5",
-      text: "每种还没有 +5 的武器发一把满级 +5 的，不能突破的发满级的。", warning: "会一下子多出一百多把武器。" },
-    { key: "all_stigmata", icon: "gem", title: "圣痕集齐", short: "每种一件，副属性暴击伤害",
-      text: "每种还没有的圣痕发一件满级的，副属性是数值最高的暴击伤害。", warning: "会一下子多出一百多件圣痕。" },
-    { key: "max_gear", icon: "gear", title: "强化现有装备", short: "武器满级 +5，圣痕满级",
-      text: "已有的武器和圣痕全部升到满级，武器突破到最高。副属性不变。", warning: "之后不再需要强化材料。" },
-    { key: "all_items", icon: "items", title: "道具补满", short: "每种 9999 个",
-      text: "每种道具补到 9999 个，每种只能有一个的补到 1 个。直接解锁服装和圣所的道具不发，没有实装的也不发。", warning: "以后刷材料就没有意义了。" },
-    { key: "all_looks", icon: "home", title: "圣所和饰品", short: "全部解锁",
-      text: "解锁所有圣所，每种饰品补到 99 个。", warning: "以后不能再靠收集获得。" },
-    { key: "max_space", icon: "folder", title: "背包扩到最大", short: "装备背包和护卫名额",
-      text: "装备背包和护卫名额扩充到最大。", warning: "扩充后不能缩小。" },
-  ]],
-  ["货币和次数", [
-    { key: "max_money", icon: "plus", title: "货币拉满", short: "光辉币、星辉结晶和魂泉",
-      text: "光辉币和星辉结晶补到 999,999,999，魂泉补到最高水位。", warning: "以后不再需要赚取。" },
-    { key: "clear_money", icon: "minus", title: "清零货币", short: "光辉币和星辉结晶变成 0",
-      text: "光辉币和星辉结晶都变成 0。活动代币等道具不变。", warning: "之后要重新赚取，或者用邮件发送。" },
-    { key: "refill_day", icon: "restart", title: "重置今日次数", short: "门票、每日关卡、快速领取",
-      text: "今天用掉的门票、每日关卡和快速领取次数恢复，多买的门票保留。", warning: "已经拿到的奖励不会收回。" },
-  ]],
+/** One click each: grouped commands with scope tags, card summaries and full pre-apply notices. */
+const QUICK_GROUPS = [
+  {
+    id: "progress", code: "01", name: "账号与进度",
+    edits: [
+      {
+        key: "skip_tutorial", icon: "skip", scope: "一次性",
+        title: "跳过新手教程", short: "完成前 5 关并加入教程角色",
+        text: "将前 5 关标记为通关，教程阶段赠送的角色直接加入队伍。",
+        warning: "新手教程将直接视为完成，当前存档无法再从头体验教程。",
+      },
+      {
+        key: "clear_stages", icon: "event", scope: "全进度",
+        title: "通关全部关卡", short: "主线、支线与地下城三星通关，发放首通奖励",
+        text: "将全部主线、支线关卡及地下城标记为三星通关，按规则发放首次通关奖励并加入剧情角色。",
+        warning: "常驻剧情将直接视为完成，无法再从头推进；活动关卡进度不受影响。",
+      },
+      {
+        key: "max_faith", icon: "levels", scope: "全进度",
+        title: "提升信仰等级至满级", short: "信仰等级升至 60 级，解锁全部等级功能",
+        text: "将账号信仰等级直接提升至 60 级，所有依赖信仰等级的功能随之开放。",
+        warning: "升级途中的里程碑奖励仍可在游戏内手动领取。",
+      },
+    ],
+  },
+  {
+    id: "vanguards", code: "02", name: "角色招募与养成",
+    edits: [
+      {
+        key: "all_guards", icon: "heroes", scope: "全图鉴",
+        title: "解锁全部可招募角色", short: "招募全部已实装护卫角色（不含佣兵）",
+        text: "将当前版本可招募的全部护卫角色加入队伍，已有角色数据不变，佣兵不包含在内。",
+        warning: "后续抽卡将只会获得重复角色。",
+      },
+      {
+        key: "all_female_guards", icon: "female", scope: "筛选范围",
+        title: "解锁全部女性角色", short: "招募女性护卫（不含古拉姆、卡尼斯克、古尔斯尼）",
+        text: "将当前版本可招募的护卫角色加入队伍，仅排除古拉姆、卡尼斯克、古尔斯尼三位角色；已有角色不变，佣兵不包含在内。",
+        warning: "除上述排除名单外的常驻护卫均会直接加入队伍。",
+      },
+      {
+        key: "max_owned_skills", icon: "book", scope: "仅已拥有",
+        title: "提升已拥有角色技能至满级", short: "将已拥有角色的已习得技能全部升至满级",
+        text: "将当前已拥有角色所有已学会的技能提升至满级，同时为人神习得并拉满全部技能书技能。不改动角色等级、品级、转职、好感及神王之路。",
+        warning: "之后不再需要消耗技能升级材料；未转职角色的进阶技能需转职后才能升级。",
+      },
+      {
+        key: "unlock_demigods", icon: "crown", scope: "仅已拥有",
+        title: "解锁已拥有角色半神化", short: "默认赋予「西风的神威」Lv.5，低于 EX 自动升品",
+        text: "为当前已拥有且支持半神化、尚未觉醒的角色解锁半神化，默认赋予「西风的神威」Lv.5；品级低于 EX 的角色会先同步提升至 EX。已觉醒过其他神威的角色保持原选择不变。",
+        warning: "部分初始品级低于 EX 的可半神化角色会被同步提升至 EX；之后可在“角色”页面更换神威。",
+      },
+      {
+        key: "all_skins", icon: "shirt", scope: "仅已拥有",
+        title: "解锁已拥有角色全部服装", short: "解锁已拥有角色的全部常规服装，不改当前穿戴",
+        text: "解锁当前已拥有角色的全部常规服装，不影响角色正在穿戴的外观，也不影响 Mod 服装。",
+        warning: "已拥有角色的所有常驻服装将直接变为已解锁状态。",
+      },
+    ],
+  },
+  {
+    id: "gear", code: "03", name: "装备、外观与容量",
+    edits: [
+      {
+        key: "all_weapons", icon: "sword", scope: "全图鉴",
+        title: "发放全部武器", short: "每种未满破武器发放一把满级满破版本",
+        text: "为每种尚未拥有满破（+5）版本的武器各发放一把满级满破武器，不可突破的武器发放满级版本。",
+        warning: "背包中会一次性新增一百余把武器。",
+      },
+      {
+        key: "all_lobbies", icon: "home", scope: "全图鉴",
+        title: "解锁全部圣所", short: "解锁全部 19 个圣所场景",
+        text: "解锁游戏内全部 19 个圣所背景，不影响饰品数量。",
+        warning: "之后无需再通过商店或活动收集圣所背景。",
+      },
+      {
+        key: "add_accessories", icon: "gem", scope: "可重复", capCheck: true,
+        title: "发放全部饰品（各 +3）", short: "全部 75 种饰品各叠加 3 件（单种上限 999）",
+        shortCap: "全部 75 种饰品均已达 999 上限",
+        text: "为全部 75 种饰品各增加 3 件，可重复执行叠加；单种数量达到 999 上限后自动停止，全部达到上限时按钮将变灰。",
+        warning: "单种饰品达到 999 后不会继续增加，操作不会扣减已有饰品。",
+      },
+      {
+        key: "max_space", icon: "folder", scope: "全进度",
+        title: "扩充背包与名额至上限", short: "装备背包与护卫名额扩充至最大容量",
+        text: "将装备背包容量与护卫名额一次性扩充至游戏允许的最大上限。",
+        warning: "容量扩充后无法缩回。",
+      },
+    ],
+  },
+  {
+    id: "currency", code: "04", name: "货币管理",
+    edits: [
+      {
+        key: "max_money", icon: "plus", scope: "全进度",
+        title: "填充全部货币至上限", short: "光辉币、星辉结晶设为上限，魂泉水位充满",
+        text: "将光辉币与星辉结晶补至 999,999,999，并将魂泉水位充满至上限（已高于上限的部分不会减少）。",
+        warning: "之后在常规玩法中不再需要刷取基础货币。",
+      },
+      {
+        key: "clear_money", icon: "minus", scope: "危险操作", danger: true,
+        title: "清零全部货币", short: "光辉币与星辉结晶归零（不含道具与活动代币）",
+        text: "将光辉币与星辉结晶（含付费与免费结晶）全部归零，背包道具与活动代币不受影响。",
+        warning: "清零后需要重新赚取，或通过“邮件”与“填充全部货币至上限”重新获取。",
+      },
+    ],
+  },
+  {
+    id: "reset", code: "05", name: "副本与周期重置",
+    edits: [
+      {
+        key: "reset_wish", icon: "star", scope: "可重复",
+        title: "重置今日愿望次数", short: "恢复愿望入场券与今日愿望关卡状态",
+        text: "将今日愿望入场券恢复至每日上限，并重置今日愿望关卡的完成标记，可重新挑战。",
+        warning: "已经领取过的通关奖励不会收回。",
+      },
+      {
+        key: "reset_boss", icon: "shield", scope: "可重复",
+        title: "重置今日讨伐次数", short: "恢复讨伐入场券与今日购买上限",
+        text: "将今日讨伐入场券恢复至每日上限，并清零今日额外购买计数；已多买的入场券与今日已解锁的扫荡资格保留。",
+        warning: "已经获得的讨伐奖励不会收回。",
+      },
+      {
+        key: "reset_crack", icon: "restart", scope: "可重复",
+        title: "重置裂缝进度", short: "重置本周普通裂缝奖励与深层裂缝进度",
+        text: "重置普通裂缝的本周奖励领取记录（保留历史最高层数），并清空本周深层裂缝的层数与奖励进度。",
+        warning: "重置后本周可重新挑战并再次领取层数及限时奖励。",
+      },
+    ],
+  },
 ];
-const GRADUATE = { key: "everything", icon: "crown", title: "一键毕业", short: "全部解锁，全部拉满", danger: true,
-  text: "上面除了“清零货币”和“重置今日次数”以外的全部修改，一次做完。",
-  warning: "这份存档会直接变成毕业存档：剧情全通、角色全满、道具全满，没有东西可以再追求。" };
 
 pages.quick = {
   title: "一键修改", scene: "Texture_LiveEvent_1stAn_BG",
   open(page) {
+    this.activeGroup = "all";
+    this.query = "";
+    this.accessoriesMaxed = false;
+    this.capSeq = 0;
+    this.lastSaveKey = null;
+    this.entries = [];
+
+    const totalCount = QUICK_GROUPS.reduce((sum, g) => sum + g.edits.length, 0);
     const run = (edit) => async () => {
-      const change = { file: null, edit: { quick: [edit.key] } }, lines = await call("preview", change);
-      if (!lines.length) return { message: tr(`不需要“${edit.title}”：存档已经是这样了`, `No changes needed for "${trUi(edit.title)}": save is already in this state.`) };
+      const change = { file: null, edit: { quick: [edit.key] } };
+      const lines = await call("preview", change);
+      if (!lines.length) {
+        if (edit.capCheck) {
+          this.accessoriesMaxed = true;
+          this.syncButtons();
+        }
+        return { message: tr(`不需要“${edit.title}”：存档已经是这样了`, `No changes needed for "${trUi(edit.title)}": save is already in this state.`) };
+      }
       const body = [
-        el("p", {}, edit.text), el("p.notice", {}, edit.warning, tr(" 想反悔时，到“存档”页面换回“修改之前”那份备份。", " To undo later, restore the \"Before Edit\" backup on the Saves page.")),
-        el("small.lead", {}, "将要修改"), el("ul.changes", {}, lines.map((line) => el("li", {}, line)))];
-      return (await ask(edit.title, body, "备份并修改", { danger: edit.danger })) ? call("edit", change) : null;
+        el("p", {}, edit.text),
+        el("p.notice", {}, edit.warning, tr(" 想反悔时，到“存档”页面换回“修改之前”那份备份。", " To undo later, restore the \"Before Edit\" backup on the Saves page.")),
+        el("small.lead", {}, "将要修改"),
+        el("ul.changes", {}, lines.map((line) => el("li", {}, line))),
+      ];
+      const ok = await ask(edit.title, body, "备份并修改", { danger: edit.danger });
+      if (!ok) return null;
+      const done = await call("edit", change);
+      if (edit.capCheck) await this.checkCap();
+      return done;
     };
-    const card = (edit) => button(edit.danger ? "quick graduate" : "quick", [drawing(edit.icon), el("b", {}, edit.title), el("small", {}, edit.short)], run(edit));
-    page.append(el("div", { id: "quick-lock" }),
-      ...QUICK_EDITS.map(([group, edits]) => el("section", {}, el("h2", {}, group), el("div.quicks", {}, edits.map(card)))), card(GRADUATE));
-    this.buttons = page.querySelectorAll(".quick");
+
+    const makeCard = (edit) => {
+      const badge = el(edit.danger ? "span.quick-badge.danger-badge" : "span.quick-badge", {}, edit.scope);
+      const subtitle = el("small", {}, edit.short);
+      const cls = edit.danger ? "quick danger-card" : "quick";
+      const props = { "data-quick": edit.key };
+      const node = button(cls, [drawing(edit.icon), el("div.quick-head", {}, el("b", {}, edit.title), badge), subtitle], run(edit), props);
+      const entry = { edit, node, badge, subtitle, props };
+      this.entries.push(entry);
+      return node;
+    };
+
+    const navButtons = [
+      { id: "all", label: "全部", count: totalCount },
+      ...QUICK_GROUPS.map((g) => ({ id: g.id, label: g.name, count: g.edits.length })),
+    ].map((tab) => {
+      const btn = el("button", {
+        type: "button",
+        "data-group": tab.id,
+        "aria-pressed": tab.id === this.activeGroup,
+        onclick: () => {
+          this.activeGroup = tab.id;
+          this.applyFilter();
+        },
+      }, tab.label, el("span.quick-count", {}, String(tab.count)));
+      return btn;
+    });
+
+    const filterInput = el("input.quick-search", {
+      type: "search",
+      placeholder: "筛选指令…",
+      "aria-label": "筛选一键指令",
+      oninput: () => {
+        this.query = filterInput.value.trim().toLowerCase();
+        this.applyFilter();
+      },
+    });
+
+    const nav = el("div.quick-nav", {},
+      el("div.tabs", { role: "group", "aria-label": "一键指令分类" }, navButtons),
+      filterInput);
+
+    const sections = QUICK_GROUPS.map((group) => {
+      const cards = group.edits.map((edit) => {
+        const card = makeCard(edit);
+        const searchText = [group.name, trUi(group.name), edit.title, trUi(edit.title), edit.short, trUi(edit.short), edit.scope, trUi(edit.scope)].join(" ").toLowerCase();
+        return { edit, card, searchText };
+      });
+      const grid = el("div.quicks", {}, cards.map((c) => c.card));
+      const head = el("h2.quick-section-title", {},
+        el("span.quick-code", {}, group.code),
+        el("span", {}, group.name),
+        el("small.quick-section-count", {}, `${group.edits.length}`));
+      const section = el("section.quick-section", { "data-group": group.id }, head, grid);
+      return { group, section, cards };
+    });
+
+    const emptyNotice = el("p.lead.quick-empty", { hidden: true }, "没有匹配的一键指令");
+
+    this.applyFilter = () => {
+      navButtons.forEach((btn) => btn.setAttribute("aria-pressed", String(btn.dataset.group === this.activeGroup)));
+      let visibleCount = 0;
+      for (const item of sections) {
+        const inTab = this.query ? true : (this.activeGroup === "all" || this.activeGroup === item.group.id);
+        let sectionVisible = 0;
+        for (const c of item.cards) {
+          const match = inTab && (!this.query || c.searchText.includes(this.query));
+          c.card.hidden = !match;
+          if (match) sectionVisible += 1;
+        }
+        item.section.hidden = sectionVisible === 0;
+        visibleCount += sectionVisible;
+      }
+      emptyNotice.hidden = visibleCount > 0;
+    };
+
+    this.syncButtons = () => {
+      const isLocked = Boolean(locked());
+      for (const { edit, node, badge, subtitle, props } of this.entries) {
+        const capped = Boolean(edit.capCheck && this.accessoriesMaxed);
+        node.classList.toggle("capped", capped);
+        props.disabled = isLocked || capped;
+        node.disabled = isLocked || capped;
+        if (edit.capCheck) {
+          badge.textContent = trUi(capped ? "已达上限" : edit.scope);
+          badge.classList.toggle("capped-badge", capped);
+          subtitle.textContent = trUi(capped ? edit.shortCap : edit.short);
+          node.title = capped ? trUi(edit.shortCap) : "";
+        }
+      }
+    };
+
+    this.checkCap = async () => {
+      if (!status?.save) {
+        this.accessoriesMaxed = false;
+        this.syncButtons();
+        return;
+      }
+      const seq = ++this.capSeq;
+      try {
+        const lines = await call("preview", { file: null, edit: { quick: ["add_accessories"] } });
+        if (seq !== this.capSeq) return;
+        this.accessoriesMaxed = !lines.length;
+      } catch {
+        if (seq !== this.capSeq) return;
+        this.accessoriesMaxed = false;
+      }
+      this.syncButtons();
+    };
+
+    page.append(el("div", { id: "quick-lock" }), nav, ...sections.map((s) => s.section), emptyNotice);
+    this.applyFilter();
     this.refresh();
   },
   refresh() {
     $("quick-lock")?.replaceChildren(lockNotice("修改当前存档"));
-    this.buttons?.forEach((b) => { b.disabled = Boolean(locked()); });
+    this.syncButtons?.();
+    const saveKey = JSON.stringify(status?.save ?? null);
+    if (saveKey !== this.lastSaveKey) {
+      this.lastSaveKey = saveKey;
+      this.checkCap?.();
+    }
   },
 };
 

@@ -584,10 +584,63 @@ pub fn translate_message(raw: &str) -> String {
         "缺少 assets.pak，启动器的图片显示不出来，不影响游戏。从安装包重新解压就能恢复" => {
             return "Missing assets.pak: launcher icons/art cannot display (gameplay is unaffected). Re-extract the release package to restore.".into();
         }
+        "跳过新手教程：前 5 关算作通关，教程角色加入队伍" => {
+            return "Skip Tutorial: first 5 stages cleared and tutorial Vanguards recruited.".into();
+        }
+        "装备背包和护卫名额扩充到最大" => {
+            return "Gear inventory and Vanguard roster capacity expanded to maximum.".into();
+        }
+        "今日愿望入场券与愿望关卡状态已重置" => {
+            return "Today's Wish entry tickets and daily Wish stage completions have been reset.".into();
+        }
+        "今日讨伐入场券与购买次数已重置" => {
+            return "Today's Bounty entry tickets and daily purchase count have been reset.".into();
+        }
         _ => {}
     }
 
     // Pattern-based translations for dynamic backend strings
+    if let Some(count) = trimmed.strip_suffix(" 名已拥有角色的技能已升至满级") {
+        return format!("Maxed learned skills for {count} owned Vanguard(s).");
+    }
+    if let Some(count) = trimmed.strip_suffix(" 名已拥有角色的服装已全部解锁") {
+        return format!("Unlocked all regular costumes for {count} owned Vanguard(s).");
+    }
+    if let Some(rest) = trimmed.strip_prefix("为 ") {
+        if let Some((unlocked, tail)) = rest.split_once(" 名角色解锁半神化（默认「西风的神威」Lv.5）") {
+            if let Some(raised) = tail.strip_prefix("，其中 ").and_then(|s| s.strip_suffix(" 名同步提升至 EX 品级")) {
+                return format!(
+                    "Unlocked Demigod Awakening (Might of the West Wind Lv.5) for {unlocked} Vanguard(s) ({raised} promoted to EX)."
+                );
+            }
+            return format!("Unlocked Demigod Awakening (Might of the West Wind Lv.5) for {unlocked} Vanguard(s).");
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("解锁 ") {
+        if let Some(count) = rest.strip_suffix(" 个圣所") {
+            return format!("Unlocked {count} Sanctuary background(s).");
+        }
+    }
+    if let Some((count, tail)) = trimmed.split_once(" 种饰品各增加 ") {
+        if let Some((step, cap)) = tail.split_once(" 件（单种上限 ") {
+            if let Some(cap) = cap.strip_suffix(" 件）") {
+                return format!("Added +{step} to {count} accessory type(s) (cap {cap} each).");
+            }
+        }
+    }
+    if trimmed.contains("普通裂缝") || trimmed.contains("深层裂缝") {
+        let mut parts = Vec::new();
+        for seg in trimmed.split('，') {
+            if let Some(n) = seg.strip_suffix(" 个普通裂缝的本周奖励进度已重置（保留历史最高层数）") {
+                parts.push(format!("Reset weekly rewards for {n} normal Rift(s) (highest floor kept)"));
+            } else if let Some(n) = seg.strip_suffix(" 个深层裂缝的本周层数与奖励进度已清空") {
+                parts.push(format!("Reset weekly progress for {n} Deep Rift(s)"));
+            }
+        }
+        if !parts.is_empty() {
+            return format!("{}.", parts.join("; "));
+        }
+    }
     if let Some(rest) = trimmed.strip_prefix("剩余 ") {
         return format!("{rest} free");
     }
@@ -761,6 +814,18 @@ mod tests {
         assert_eq!(
             translate_message("已清空回收站，共彻底删除 3 份存档"),
             "Emptied Recycle Bin (3 save(s) permanently deleted)."
+        );
+        assert_eq!(
+            translate_message("为 4 名角色解锁半神化（默认「西风的神威」Lv.5），其中 2 名同步提升至 EX 品级"),
+            "Unlocked Demigod Awakening (Might of the West Wind Lv.5) for 4 Vanguard(s) (2 promoted to EX)."
+        );
+        assert_eq!(
+            translate_message("75 种饰品各增加 3 件（单种上限 999 件）"),
+            "Added +3 to 75 accessory type(s) (cap 999 each)."
+        );
+        assert_eq!(
+            translate_message("1 个普通裂缝的本周奖励进度已重置（保留历史最高层数），1 个深层裂缝的本周层数与奖励进度已清空"),
+            "Reset weekly rewards for 1 normal Rift(s) (highest floor kept); Reset weekly progress for 1 Deep Rift(s)."
         );
     }
 }

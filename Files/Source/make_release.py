@@ -23,8 +23,8 @@ VERSION = tomllib.loads((SOURCE / "Cargo.toml").read_text(encoding="utf-8"))["wo
 EXE = "HorizonWalkerPS.exe"
 DLL = "Files/Runtime/version.dll"
 MANIFEST = "release.json"
-# All 1,327 assets verified for Steam build 27784849 (1.62.0): +12 item_art, rebuilt 1.62.0 event_pages, and built-in custom HWMI v1.0.1-HWPS.
-ASSET_SET = "074e2eb04870e3dcec3618207714d80753439dbc846af231f8702cf8d20e0b6d"
+# All 1,337 assets verified for Steam build 27784849 (1.62.0): +12 item_art, +4 small weapon/skin icons, +6 Mira/Mirana/Everette skin portraits & full art, rebuilt 1.62.0 event_pages, and built-in custom HWMI v1.0.1-HWPS.
+ASSET_SET = "bb05de40b4d54fd07ffd59ad06696f1b920026b7756d238fc2058cef3238e477"
 README = r"""地平线行者 启动器 / HorizonWalkerPS Launcher
 
 免费声明 / Free & Open-Source Notice

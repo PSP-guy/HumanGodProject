@@ -152,7 +152,6 @@ impl NormalizedStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::growth_tables::growth_tables;
     use crate::storage::backup::{list_backups, read_info};
     use crate::storage::test_support::*;
 
@@ -160,7 +159,7 @@ mod tests {
         SaveEdit {
             gold: Some(77),
             items: vec![(1002, 5)],
-            quick: vec![Quick::MaxLevels, Quick::AllGuards],
+            quick: vec![Quick::MaxOwnedSkills, Quick::AllGuards],
             ..Default::default()
         }
     }
@@ -183,9 +182,8 @@ mod tests {
         let now = s.load_account_bundle(ACC).unwrap();
         let guards = gacha_tables().released_guards(now_ms()).len();
         assert_eq!((now.account.gold, now.items[0].count, now.heroes.len()), (77, 5, guards + 1));
-        for h in &now.heroes {
-            let growth = growth_tables().hero(h.hero_table_id).unwrap();
-            assert_eq!((h.lv, h.exp), (60, growth_tables().exp_for(growth, 60)));
+        for h in &s.roster(ACC).unwrap().heroes {
+            assert!(h.skills.iter().all(|sk| sk.lv == sk.max), "{}", h.name);
         }
         assert!(s.edit(ACC, &edit()).unwrap_err().to_string().contains("没有需要修改"));
         assert_eq!(list_backups(&s.backup_dir()), std::slice::from_ref(&kept), "nothing to do makes no backup");
