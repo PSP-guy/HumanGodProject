@@ -1,5 +1,7 @@
 //! Friendship, Whisper Chat (轻语聊), Whisper Plus (轻语Plus) & GM Save-Editor ops.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
@@ -10,7 +12,7 @@ use crate::growth_tables::growth_tables;
 use crate::stage_tables::stage_tables;
 use crate::storage::economy_ops::consume_item;
 use crate::storage::goals::{count, Deed};
-use crate::storage::hero_ops::load_hero;
+use crate::storage::hero_ops::{load_hero, load_heroes};
 use crate::storage::item_ops::item_id;
 use crate::storage::look_ops::unlock_skins;
 use crate::storage::reward_ops::{level_data, Gains};
@@ -133,10 +135,14 @@ fn started_board(tx: &Transaction, uid: i64, id: u16) -> Result<(AppBoardData, &
     Ok((board.ok_or(GameError::BoardNotStarted)?, table))
 }
 
-/// Whether an event leads to this level. The heroes of the game always have one.
-fn has_event(hero: i32, lv: u8) -> bool {
+fn event_leads_to(hero: i32, lv: u8) -> bool {
     let leads = |reward: &i32| stage_tables().reward(*reward).is_some_and(|r| r.friend == Some((hero, lv)));
-    !HERO_IDS.contains(&hero) || chat_tables().events.values().any(leads)
+    chat_tables().events.values().any(leads)
+}
+
+/// Whether this level waits for an event. For the heroes of the game it always does, even if there is none.
+fn has_event(hero: i32, lv: u8) -> bool {
+    !HERO_IDS.contains(&hero) || event_leads_to(hero, lv)
 }
 
 /// Raises a friendship to a level, if it is lower, and adds points up to the hero's overall maximum score.
@@ -176,6 +182,141 @@ fn owned(tx: &Transaction, uid: i64, hero_table_id: i32) -> Result<Option<HeroDa
 fn please(tx: &Transaction, uid: i64, hero_table_id: i32, points: u16) -> Result<Option<HeroFriendshipData>> {
     let Some(hero) = owned(tx, uid, hero_table_id)? else { return Ok(None) };
     Ok(Some(befriend(tx, &hero, 0, points.into())?).filter(|f| f.add_friendship_score > 0))
+}
+
+/// Whether the friendship of a hero can reach the last level. Some heroes of the game have levels but no events,
+/// while a hero of a mod without events rises with points.
+fn can_befriend(hero: i32) -> bool {
+    let max = growth_tables().max_friendship(hero);
+    max > 0 && (HERO_IDS.contains(&hero) || event_leads_to(hero, max))
+}
+
+/// What `finish_friendships` changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Finished {
+    pub heroes: usize,
+    pub chats: usize,
+    pub boards: usize,
+    pub events: usize,
+}
+
+/// Which chats and posts are over when the friendship of these heroes is.
+struct Circle {
+    friends: HashSet<i32>,
+    owned: HashSet<i32>,
+    /// Heroes whose events bring a chat or a post.
+    chats: HashMap<u16, Vec<i32>>,
+    boards: HashMap<u16, Vec<i32>>,
+}
+
+impl Circle {
+    fn new(owned: HashSet<i32>) -> Self {
+        let friends = owned.iter().copied().filter(|id| can_befriend(*id)).collect();
+        let (mut chats, mut boards) = (HashMap::<_, Vec<_>>::new(), HashMap::<_, Vec<_>>::new());
+        for reward in chat_tables().events.values().filter_map(|id| stage_tables().reward(*id)) {
+            let Some((hero, _)) = reward.friend else { continue };
+            reward.chats.iter().for_each(|id| chats.entry(*id).or_default().push(hero));
+            reward.boards.iter().for_each(|id| boards.entry(*id).or_default().push(hero));
+        }
+        Self { friends, owned, chats, boards }
+    }
+
+    /// An event belongs to the hero whose friendship it raises, even if it starts in the chat of another.
+    /// Anything else needs everybody it is about, so nothing is over that waits for a hero who is not there.
+    fn covers(&self, event: i32, about: impl Iterator<Item = i32>, brought_by: Option<&Vec<i32>>) -> bool {
+        if let Some(reward) = chat_tables().events.get(&event) {
+            let hero = stage_tables().reward(*reward).and_then(|r| r.friend);
+            return hero.is_some_and(|(hero, _)| self.friends.contains(&hero));
+        }
+        if brought_by.is_some_and(|heroes| !heroes.iter().any(|id| self.friends.contains(id))) {
+            return false;
+        }
+        let about: Vec<i32> = about.filter(|id| can_befriend(*id)).collect();
+        match about.is_empty() {
+            true => brought_by.is_some(),
+            false => about.iter().all(|id| self.owned.contains(id)),
+        }
+    }
+}
+
+/// Takes every owned hero with a friendship to its end, with the chats, posts and events on the way there.
+/// Events that were not over yet pay as usual. What the player has read and answered stays.
+pub(super) fn finish_friendships(tx: &Transaction, uid: i64) -> Result<Finished> {
+    let heroes = load_heroes(tx, uid, None)?;
+    let circle = Circle::new(heroes.iter().map(|h| h.hero_table_id).collect());
+    let (tables, mut done, mut rewards) = (chat_tables(), Finished::default(), Vec::new());
+
+    for hero in heroes.iter().filter(|h| circle.friends.contains(&h.hero_table_id)) {
+        let id = hero.hero_table_id;
+        let (lv, score) = (growth_tables().max_friendship(id), growth_tables().max_friendship_score(id));
+        done.heroes += tx.execute(
+            "UPDATE heroes SET friendship_lv = ?1, friendship_score = ?2
+             WHERE hero_idx = ?3 AND (friendship_lv <> ?1 OR friendship_score <> ?2)",
+            params![lv, score, hero.hero_idx],
+        )?;
+    }
+
+    let states: HashMap<u16, i8> =
+        chats(tx, uid, None)?.into_iter().map(|c| (c.app_chatting_table_id, c.chatting_state)).collect();
+    let mut over_chats = Vec::new();
+    for (&id, chat) in &tables.chats {
+        let about = chat.heroes.iter().chain(&chat.needs).copied();
+        let end = if tables.events.contains_key(&chat.event) { EVENT_DONE } else { CHAT_DONE };
+        let is_over = states.get(&id).is_some_and(|state| *state >= end);
+        let covers = match chat.story_of {
+            0 => circle.covers(chat.event, about, circle.chats.get(&id)),
+            hero => circle.friends.contains(&hero),
+        };
+        if !is_over && covers {
+            rewards.extend(tables.events.get(&chat.event));
+            over_chats.push((id, end, serde_json::to_string(&chat.answers)?));
+        }
+    }
+    let known: HashMap<u16, AppBoardData> =
+        boards(tx, uid, None)?.into_iter().map(|b| (b.app_board_table_id, b)).collect();
+    let mut over_boards = Vec::new();
+    for (&id, table) in &tables.boards {
+        let about = table.needs.iter().copied().chain([table.hero]);
+        if !circle.covers(table.event, about, circle.boards.get(&id)) {
+            continue;
+        }
+        let old = known.get(&id);
+        let before = old.and_then(|b| b.app_board_comment_steps.clone()).unwrap_or_else(|| vec![0; BOARD_STEPS]);
+        let mut steps = before.clone();
+        steps.resize(table.groups.max(BOARD_STEPS), 0);
+        table.write_all(&mut steps);
+        let has_event = tables.events.contains_key(&table.event);
+        let pays = has_event && old.is_none_or(|b| b.is_complete_event == 0);
+        if pays || steps != before || old.is_none_or(|b| b.is_started_board == 0 || b.is_favorite == 0) {
+            rewards.extend(tables.events.get(&table.event).filter(|_| pays));
+            over_boards.push((id, serde_json::to_string(&steps)?, has_event));
+        }
+    }
+
+    (done.chats, done.boards, done.events) = (over_chats.len(), over_boards.len(), rewards.len());
+    // The rewards bring new chats and posts as unread, so they come first.
+    Gains::roll(rewards)?.pay(tx, uid, &[])?;
+    let now = now_ms();
+    for (id, state, answers) in over_chats {
+        tx.execute(
+            "INSERT INTO app_chattings (uid, table_id, state, selected_ids_json, reg_time_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(uid, table_id) DO UPDATE SET state = excluded.state,
+                 selected_ids_json = CASE WHEN state < ?6 THEN excluded.selected_ids_json ELSE selected_ids_json END",
+            params![uid, id, state, answers, now, CHAT_DONE],
+        )?;
+    }
+    for (id, steps, has_event) in over_boards {
+        tx.execute(
+            "INSERT INTO app_boards
+                 (uid, table_id, comment_steps_json, is_started, is_favorite, is_complete_event, reg_time_ms)
+             VALUES (?1, ?2, ?3, 1, 1, ?4, ?5)
+             ON CONFLICT(uid, table_id) DO UPDATE SET comment_steps_json = excluded.comment_steps_json,
+                 is_started = 1, is_favorite = 1, is_complete_event = MAX(is_complete_event, excluded.is_complete_event)",
+            params![uid, id, steps, has_event, now],
+        )?;
+    }
+    Ok(done)
 }
 
 impl NormalizedStore {
@@ -510,6 +651,73 @@ mod tests {
         s.start_app_chattings(ACC, &[40]).unwrap();
         assert_eq!(s.end_app_chatting(ACC, 40, Vec::new()).unwrap().1[0].add_friendship_score, 10);
         assert_eq!(bond(&s, seven), (1, 2000));
+    }
+
+    fn finish(s: &NormalizedStore) -> Finished {
+        s.change(ACC, finish_friendships).unwrap()
+    }
+
+    #[test]
+    fn finishing_takes_friends_to_the_end_and_leaves_the_others() {
+        let (_dir, s) = store();
+        let (seven, twelve) = (hero(&s, 7, 1, 3), hero(&s, 12, 1, 3));
+        // No friendship at all, and levels without any event that leads there.
+        let (six, two) = (hero(&s, 6, 1, 3), hero(&s, 2, 1, 3));
+        let gold = number(&s, GOLD);
+        let done = finish(&s);
+        assert_eq!((done.heroes, done.events), (2, 14));
+        assert_eq!((bond(&s, seven), bond(&s, twelve)), ((5, 2000), (5, 2000)));
+        assert_eq!((bond(&s, six), bond(&s, two)), ((0, 0), (0, 0)));
+        let tables = chat_tables();
+        let friend = |event: &i32| stage_tables().reward(tables.events[event]).unwrap().friend.unwrap().0;
+        let pay = |event: &i32| stage_tables().reward(tables.events[event]).unwrap().gold;
+        let ours: i64 = tables.events.keys().filter(|e| [7, 12].contains(&friend(e))).map(pay).sum();
+        assert_eq!(number(&s, GOLD) - gold, ours);
+        // Every event of the two is over, also in the chats of others (29 is with hero 10), and no other event is.
+        for (id, chat) in tables.chats.iter().filter(|(_, c)| c.event != 0) {
+            let over = state(&s, *id) == Some(EVENT_DONE);
+            assert_eq!(over, [7, 12].contains(&friend(&chat.event)), "chat {id}");
+        }
+        // The chat after a story, a chat of the first hero, and one that waits for hero 10.
+        assert_eq!((state(&s, 28), state(&s, 35), state(&s, 24)), (Some(CHAT_DONE), Some(CHAT_DONE), None));
+        assert_eq!(finish(&s), Finished::default());
+    }
+
+    #[test]
+    fn finishing_keeps_what_the_player_did() {
+        let (_dir, s) = store();
+        hero(&s, 7, 1, 3);
+        s.start_app_chattings(ACC, &[21, 26]).unwrap();
+        s.end_app_chatting(ACC, 21, vec![3]).unwrap();
+        s.end_friendship_event(ACC, 1, EventSource::Chat(26)).unwrap();
+        set(&s, "UPDATE app_chattings SET reg_time_ms = 5 WHERE table_id = 21");
+        assert_eq!(finish(&s).events, 6, "the first of seven was paid already");
+        let chats = s.load_app_chattings(ACC).unwrap();
+        let old = chats.iter().find(|c| c.app_chatting_table_id == 21).unwrap();
+        assert_eq!((old.selected_chtting_ids.clone(), old.reg_time), (Some(vec![3]), 5));
+    }
+
+    #[test]
+    fn finished_posts_are_liked_and_answered() {
+        let (_dir, s) = store();
+        for id in chat_tables().boards.values().flat_map(|b| b.needs.iter().copied().chain([b.hero])) {
+            if can_befriend(id) && number(&s, &format!("SELECT COUNT(*) FROM heroes WHERE hero_table_id = {id}")) == 0 {
+                hero(&s, id, 1, 3);
+            }
+        }
+        finish(&s);
+        let boards = s.load_app_boards(ACC).unwrap();
+        let eleven = boards.iter().find(|b| b.app_board_table_id == 11).unwrap();
+        assert_eq!(eleven.app_board_comment_steps, Some(vec![0, 7, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!((eleven.is_favorite, eleven.is_complete_event), (1, 1));
+        for board in &boards {
+            let table = &chat_tables().boards[&board.app_board_table_id];
+            let over = u8::from(chat_tables().events.contains_key(&table.event));
+            if board.is_favorite != 0 {
+                assert_eq!((board.is_started_board, board.is_complete_event), (1, over));
+            }
+        }
+        assert_eq!(finish(&s), Finished::default());
     }
 
     #[test]

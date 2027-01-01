@@ -46,6 +46,20 @@ fn is_event_chat(chat: &Chat) -> bool {
     chat.level.is_some() || chat.gold > 0 || chat.story.is_some() || chat.epilogue.is_some()
 }
 
+/// What the client keeps when the player always takes the first answer. It keeps only real choices.
+fn default_answers(messages: &[Message]) -> Vec<usize> {
+    let (mut kept, mut number) = (Vec::new(), 1usize);
+    // Messages only lead forward, so there are never more steps than messages.
+    for _ in messages {
+        let Some(message) = number.checked_sub(1).and_then(|at| messages.get(at)) else { break };
+        if message.answers.len() > 1 {
+            kept.push(message.answers[0]);
+        }
+        number = message.answers.first().copied().unwrap_or(message.next);
+    }
+    kept
+}
+
 impl Work<'_> {
     /// All chats of a mod together, because one can follow another or serve as an event's post-story epilogue.
     pub(super) fn chats(&mut self, chats: &[Chat], files: &Files) -> Result<()> {
@@ -134,7 +148,8 @@ impl Work<'_> {
         if let Some(word) = &chat.keyword {
             self.texts.insert(format!("AppChattingGather.ChatKeywordText.{id}"), Text::All(word.clone()));
         }
-        for (i, message) in chat.messages()?.iter().enumerate() {
+        let messages = chat.messages()?;
+        for (i, message) in messages.iter().enumerate() {
             self.message(id, i + 1, message)?;
         }
         if has_event {
@@ -155,7 +170,7 @@ impl Work<'_> {
         if !is_epilogue && (chat.after.is_none() || after_normal.is_some()) {
             self.offer(hero, "heroDefaultChatIDList", id)?;
         }
-        self.tell_server("chat", json!({"chats": {id.to_string(): {"heroes": [chat.hero], "event": event}}}));
+        self.tell_server("chat", json!({"chats": {id.to_string(): {"heroes": [chat.hero], "event": event, "answers": default_answers(&messages)}}}));
         Ok(())
     }
 

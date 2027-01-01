@@ -16,6 +16,7 @@ use crate::growth_tables::growth_tables;
 use crate::reset_clock::{day_number, week_number};
 use crate::shop_tables::shop_tables;
 use crate::stage_tables::{stage_tables, BOSS_TICKET, DAILY_STAGE, MAIN_STAGE, WISH_TICKET};
+use crate::storage::chat_ops::{finish_friendships, Finished};
 use crate::storage::edit_ops::{add_guards, MAX_AMOUNT};
 use crate::storage::gear_ops::load_gear;
 use crate::storage::growth_edit::{complete_heroes, unlock_demigods, Completion};
@@ -45,6 +46,7 @@ pub enum Quick {
     MaxOwnedSkills,
     UnlockDemigods,
     AllSkins,
+    MaxFriendship,
     AllWeapons,
     AllLobbies,
     AddAccessories,
@@ -67,6 +69,7 @@ impl Quick {
                 | Self::MaxOwnedSkills
                 | Self::UnlockDemigods
                 | Self::AllSkins
+                | Self::MaxFriendship
         )
     }
 
@@ -80,6 +83,7 @@ impl Quick {
             Self::MaxOwnedSkills => max_owned_skills(tx, uid),
             Self::UnlockDemigods => unlock_all_demigods(tx, uid),
             Self::AllSkins => all_skins(tx, uid),
+            Self::MaxFriendship => max_friendship(tx, uid),
             Self::AllWeapons => all_weapons(tx, uid),
             Self::AllLobbies => all_lobbies(tx, uid),
             Self::AddAccessories => add_accessories(tx, uid),
@@ -216,6 +220,19 @@ fn unlock_all_demigods(tx: &Transaction, uid: i64) -> Result<Option<String>> {
 fn all_skins(tx: &Transaction, uid: i64) -> Result<Option<String>> {
     let changed = complete_heroes(tx, uid, Completion::Skins)?;
     Ok((changed > 0).then(|| format!("{changed} 名已拥有角色的服装已全部解锁")))
+}
+
+/// Heroes of mods as well: their friendship has chats and events like any other.
+fn max_friendship(tx: &Transaction, uid: i64) -> Result<Option<String>> {
+    let Finished { heroes, chats, boards, events } = finish_friendships(tx, uid)?;
+    let counts = [
+        (heroes, "名角色好感度升至满级"),
+        (chats, "段轻语聊标记为已完成"),
+        (boards, "条轻语Plus 标记为已完成"),
+        (events, "个好感事件的首次奖励照发"),
+    ];
+    let counts: Vec<_> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
+    Ok((!counts.is_empty()).then(|| counts.join("，")))
 }
 
 /// Gives one of each, at the highest level.
@@ -380,7 +397,7 @@ mod tests {
     use crate::storage::test_support::*;
     use crate::storage::NormalizedStore;
 
-    const ALL: [Quick; 17] = [
+    const ALL: [Quick; 18] = [
         Quick::SkipTutorial,
         Quick::ClearStages,
         Quick::MaxFaith,
@@ -389,6 +406,7 @@ mod tests {
         Quick::MaxOwnedSkills,
         Quick::UnlockDemigods,
         Quick::AllSkins,
+        Quick::MaxFriendship,
         Quick::AllWeapons,
         Quick::AllLobbies,
         Quick::AddAccessories,

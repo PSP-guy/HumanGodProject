@@ -628,6 +628,18 @@ pub fn translate_message(raw: &str) -> String {
             }
         }
     }
+    if trimmed.contains("好感度升至满级") || trimmed.contains("标记为已完成") {
+        const KINDS: [(&str, &str); 4] = [
+            (" 名角色好感度升至满级", "Vanguard(s) raised to max affection"),
+            (" 段轻语聊标记为已完成", "Whisper chat(s) completed"),
+            (" 条轻语Plus 标记为已完成", "Whisper Plus post(s) completed"),
+            (" 个好感事件的首次奖励照发", "affection event(s) paid first-time rewards"),
+        ];
+        let part = |seg: &str| KINDS.iter().find_map(|(zh, en)| seg.strip_suffix(zh).map(|n| format!("{n} {en}")));
+        if let Some(parts) = trimmed.split('，').map(part).collect::<Option<Vec<_>>>() {
+            return format!("{}.", parts.join("; "));
+        }
+    }
     if trimmed.contains("普通裂缝") || trimmed.contains("深层裂缝") {
         let mut parts = Vec::new();
         for seg in trimmed.split('，') {
@@ -818,6 +830,10 @@ mod tests {
         assert_eq!(
             translate_message("为 4 名角色解锁半神化（默认「西风的神威」Lv.5），其中 2 名同步提升至 EX 品级"),
             "Unlocked Demigod Awakening (Might of the West Wind Lv.5) for 4 Vanguard(s) (2 promoted to EX)."
+        );
+        assert_eq!(
+            translate_message("53 名角色好感度升至满级，700 段轻语聊标记为已完成，271 个好感事件的首次奖励照发"),
+            "53 Vanguard(s) raised to max affection; 700 Whisper chat(s) completed; 271 affection event(s) paid first-time rewards."
         );
         assert_eq!(
             translate_message("75 种饰品各增加 3 件（单种上限 999 件）"),

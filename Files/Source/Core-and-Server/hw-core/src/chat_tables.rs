@@ -30,6 +30,15 @@ pub struct Chat {
     pub heroes: Vec<i32>,
     /// 0 = none, also below.
     pub event: i32,
+    /// Heroes that the chat waits for.
+    #[serde(default)]
+    pub needs: Vec<i32>,
+    /// The hero whose friendship event has this chat after its story, wherever it takes place.
+    #[serde(default)]
+    pub story_of: i32,
+    /// What the client keeps when the player always takes the first answer.
+    #[serde(default)]
+    pub answers: Vec<i8>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +46,8 @@ pub struct Board {
     /// Who wrote the post.
     pub hero: i32,
     pub event: i32,
+    #[serde(default)]
+    pub needs: Vec<i32>,
     /// Groups of comments. The client expects one step for each.
     pub groups: usize,
     /// What the player can write: group, step and the hero it pleases.
@@ -47,6 +58,14 @@ impl Board {
     /// The hero a comment of the player pleases. `None` if the player cannot write it.
     pub fn reply(&self, group: u8, step: u8) -> Option<i32> {
         self.replies.iter().find(|r| (r.0, r.1) == (group, step)).map(|r| r.2)
+    }
+
+    /// Takes the steps to where the player has written everything.
+    pub fn write_all(&self, steps: &mut [i8]) {
+        for &(group, step, _) in &self.replies {
+            let Some(last) = usize::from(group).checked_sub(1).and_then(|at| steps.get_mut(at)) else { continue };
+            *last = (*last).max(i8::try_from(step).unwrap_or(i8::MAX));
+        }
     }
 }
 
